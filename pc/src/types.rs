@@ -64,14 +64,33 @@ impl Default for CoreConfig {
             enable_geosite_ru: true,
             enable_geoip_ru: true,
             enable_adblock: true,
-            custom_bypass_domains: "gosuslugi.ru, sberbank.ru, tbank.ru, yandex.ru, vk.com, avito.ru, ozon.ru".to_string(),
+            custom_bypass_domains:
+                "gosuslugi.ru, sberbank.ru, tbank.ru, yandex.ru, vk.com, avito.ru, ozon.ru"
+                    .to_string(),
         }
     }
 }
 
+// Nodes stay in the original flat cache in subscription order. This keeps
+// selected_idx and the connection code compatible with existing settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Subscription {
+    pub url: String,
+    pub node_count: usize,
+    #[serde(skip)]
+    pub error: Option<String>,
+    #[serde(skip)]
+    pub announce: Option<String>,
+    #[serde(skip)]
+    pub loading: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
+    #[serde(default)]
     pub sub_url: String,
+    #[serde(default)]
+    pub subscriptions: Vec<Subscription>,
     pub mode: RunMode,
     pub dns: String,
     pub port: u16,
@@ -86,6 +105,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             sub_url: String::new(),
+            subscriptions: Vec::new(),
             mode: RunMode::Tun,
             dns: "8.8.8.8".to_string(),
             port: 2080,

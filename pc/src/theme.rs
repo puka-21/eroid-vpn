@@ -1,5 +1,5 @@
-use eframe::egui::Color32;
 use crate::types::AppTheme;
+use eframe::egui::Color32;
 
 pub struct ThemeColors {
     pub bg: Color32,
@@ -21,31 +21,39 @@ pub struct ThemeColors {
 
 pub fn get_theme_colors(theme: AppTheme) -> ThemeColors {
     match theme {
-        AppTheme::Nordic => ThemeColors {
-            bg: Color32::from_rgb(10, 14, 23),             // Deep Obsidian Slate
-            surface: Color32::from_rgb(16, 22, 36),        // Unibody Card
-            surface_elevated: Color32::from_rgb(22, 30, 48), // Floating Nav Capsule
-            surface_hover: Color32::from_rgb(28, 38, 60),
-            border: Color32::from_rgb(33, 44, 70),
-            border_subtle: Color32::from_rgb(20, 27, 44),
-            accent: Color32::from_rgb(56, 189, 248),        // Ice Sky Blue
-            accent_glow: Color32::from_rgb(14, 165, 233),
-            accent_dark: Color32::from_rgb(12, 74, 110),
-            text_primary: Color32::from_rgb(255, 255, 255),
-            text_secondary: Color32::from_rgb(203, 213, 225),
-            text_muted: Color32::from_rgb(100, 116, 139),
-            success: Color32::from_rgb(34, 197, 94),
-            warning: Color32::from_rgb(245, 158, 11),
-            danger: Color32::from_rgb(239, 68, 68),
+        AppTheme::Nordic | AppTheme::TokyoNight => ThemeColors {
+            bg: Color32::from_rgb(23, 27, 35),
+            surface: Color32::from_rgb(30, 34, 43),
+            surface_elevated: Color32::from_rgb(36, 41, 50),
+            surface_hover: Color32::from_rgb(42, 49, 60),
+            border: Color32::from_rgb(51, 57, 67),
+            border_subtle: Color32::from_rgb(36, 42, 51),
+            accent: if theme == AppTheme::TokyoNight {
+                Color32::from_rgb(76, 222, 237)
+            } else {
+                Color32::from_rgb(71, 204, 247)
+            },
+            accent_glow: if theme == AppTheme::TokyoNight {
+                Color32::from_rgb(145, 118, 255)
+            } else {
+                Color32::from_rgb(79, 159, 255)
+            },
+            accent_dark: Color32::from_rgb(36, 97, 112),
+            text_primary: Color32::from_rgb(247, 248, 252),
+            text_secondary: Color32::from_rgb(188, 196, 206),
+            text_muted: Color32::from_rgb(156, 166, 179),
+            success: Color32::from_rgb(62, 219, 126),
+            warning: Color32::from_rgb(255, 164, 64),
+            danger: Color32::from_rgb(255, 114, 125),
         },
         AppTheme::Void => ThemeColors {
-            bg: Color32::from_rgb(4, 4, 6),                // Absolute OLED
+            bg: Color32::from_rgb(4, 4, 6), // Absolute OLED
             surface: Color32::from_rgb(14, 14, 18),
             surface_elevated: Color32::from_rgb(20, 20, 26),
             surface_hover: Color32::from_rgb(28, 28, 36),
             border: Color32::from_rgb(36, 36, 46),
             border_subtle: Color32::from_rgb(18, 18, 24),
-            accent: Color32::from_rgb(0, 240, 255),        // Pure Electric Cyan
+            accent: Color32::from_rgb(0, 240, 255), // Pure Electric Cyan
             accent_glow: Color32::from_rgb(0, 180, 216),
             accent_dark: Color32::from_rgb(0, 70, 90),
             text_primary: Color32::from_rgb(255, 255, 255),
@@ -56,13 +64,13 @@ pub fn get_theme_colors(theme: AppTheme) -> ThemeColors {
             danger: Color32::from_rgb(248, 113, 113),
         },
         AppTheme::Cyberpunk => ThemeColors {
-            bg: Color32::from_rgb(8, 8, 16),               // Night Cyber
+            bg: Color32::from_rgb(8, 8, 16), // Night Cyber
             surface: Color32::from_rgb(17, 16, 33),
             surface_elevated: Color32::from_rgb(25, 23, 48),
             surface_hover: Color32::from_rgb(36, 32, 68),
             border: Color32::from_rgb(52, 46, 94),
             border_subtle: Color32::from_rgb(25, 22, 46),
-            accent: Color32::from_rgb(255, 42, 95),        // Cyber Rose
+            accent: Color32::from_rgb(255, 42, 95), // Cyber Rose
             accent_glow: Color32::from_rgb(192, 132, 252), // Cyber Violet
             accent_dark: Color32::from_rgb(112, 10, 36),
             text_primary: Color32::from_rgb(255, 245, 247),
@@ -73,13 +81,13 @@ pub fn get_theme_colors(theme: AppTheme) -> ThemeColors {
             danger: Color32::from_rgb(255, 42, 95),
         },
         AppTheme::Emerald => ThemeColors {
-            bg: Color32::from_rgb(3, 12, 8),               // Dark Jade
+            bg: Color32::from_rgb(3, 12, 8), // Dark Jade
             surface: Color32::from_rgb(8, 24, 17),
             surface_elevated: Color32::from_rgb(13, 36, 26),
             surface_hover: Color32::from_rgb(18, 48, 35),
             border: Color32::from_rgb(24, 66, 48),
             border_subtle: Color32::from_rgb(12, 34, 24),
-            accent: Color32::from_rgb(16, 185, 129),       // Vivid Emerald
+            accent: Color32::from_rgb(16, 185, 129), // Vivid Emerald
             accent_glow: Color32::from_rgb(5, 150, 105),
             accent_dark: Color32::from_rgb(6, 78, 54),
             text_primary: Color32::from_rgb(240, 253, 244),
@@ -88,23 +96,6 @@ pub fn get_theme_colors(theme: AppTheme) -> ThemeColors {
             success: Color32::from_rgb(16, 185, 129),
             warning: Color32::from_rgb(234, 179, 8),
             danger: Color32::from_rgb(239, 68, 68),
-        },
-        AppTheme::TokyoNight => ThemeColors {
-            bg: Color32::from_rgb(15, 16, 25),             // Tokyo Indigo
-            surface: Color32::from_rgb(23, 25, 40),
-            surface_elevated: Color32::from_rgb(31, 34, 54),
-            surface_hover: Color32::from_rgb(41, 45, 72),
-            border: Color32::from_rgb(54, 59, 94),
-            border_subtle: Color32::from_rgb(26, 29, 46),
-            accent: Color32::from_rgb(139, 92, 246),       // Electric Violet
-            accent_glow: Color32::from_rgb(167, 139, 250),
-            accent_dark: Color32::from_rgb(76, 29, 149),
-            text_primary: Color32::from_rgb(245, 243, 255),
-            text_secondary: Color32::from_rgb(216, 180, 254),
-            text_muted: Color32::from_rgb(130, 125, 160),
-            success: Color32::from_rgb(134, 239, 172),
-            warning: Color32::from_rgb(253, 224, 71),
-            danger: Color32::from_rgb(244, 63, 94),
         },
     }
 }
