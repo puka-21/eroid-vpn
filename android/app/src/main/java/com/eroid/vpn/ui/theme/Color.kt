@@ -12,22 +12,22 @@ data class ThemeColors(
     val secondaryText: Color,
     val textMuted: Color,
     val border: Color,
-    val pingGood: Color = Color(0xFF00E676),
-    val pingMedium: Color = Color(0xFFFFD600),
-    val pingBad: Color = Color(0xFFFF1744)
+    val pingGood: Color = Color(0xFF3EDB7E),
+    val pingMedium: Color = Color(0xFFFFA440),
+    val pingBad: Color = Color(0xFFFF727D)
 )
 
 fun getThemeColors(theme: AppTheme): ThemeColors {
     return when (theme) {
         AppTheme.NORDIC -> ThemeColors(
-            background = Color(0xFF0D1117),
-            surface = Color(0xFF161B22),
-            surfaceElevated = Color(0xFF21262D),
-            primary = Color(0xFF00E5FF),
-            primaryText = Color(0xFFF0F6FC),
-            secondaryText = Color(0xFFC9D1D9),
-            textMuted = Color(0xFF8B949E),
-            border = Color(0xFF30363D)
+            background = Color(0xFF171B23),
+            surface = Color(0xFF1E222B),
+            surfaceElevated = Color(0xFF242932),
+            primary = Color(0xFF4CDEED),
+            primaryText = Color(0xFFF7F8FC),
+            secondaryText = Color(0xFFBCC4CE),
+            textMuted = Color(0xFF9CA6B3),
+            border = Color(0xFF333943)
         )
         AppTheme.OLED -> ThemeColors(
             background = Color(0xFF000000),

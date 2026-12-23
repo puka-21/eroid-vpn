@@ -1,6 +1,7 @@
 package com.eroid.vpn.ui.theme
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -24,7 +25,7 @@ fun EroidVpnTheme(
         onSurface = themeColors.primaryText
     )
 
-    CompositionLocalProvider(LocalThemeColors provides themeColors) {
+    CompositionLocalProvider(LocalThemeColors provides themeColors, LocalContentColor provides themeColors.primaryText) {
         MaterialTheme(
             colorScheme = colorScheme,
             content = content

@@ -18,8 +18,6 @@ class EroidApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
-        createNotificationChannel()
-        extractRuleSets()
     }
 
     fun extractRuleSets() {
@@ -39,7 +37,7 @@ class EroidApplication : Application() {
         } catch (_: Exception) {}
     }
 
-    private fun createNotificationChannel() {
+    fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,

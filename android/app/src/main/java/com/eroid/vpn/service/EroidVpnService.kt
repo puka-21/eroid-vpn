@@ -18,6 +18,12 @@ import com.eroid.vpn.model.CoreConfig
 import com.eroid.vpn.model.Node
 import com.eroid.vpn.model.VpnStatus
 import io.nekohasekai.libbox.*
+import androidx.core.content.IntentCompat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -51,89 +57,76 @@ class EroidVpnService : VpnService(), PlatformInterface {
             Log.d("EroidVPN", msg)
             _logs.tryEmit(msg)
         }
-
-        var boxRunner: BoxRunner? = null
-            private set
     }
 
     private var vpnInterface: ParcelFileDescriptor? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
-    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
-
-    override fun onCreate() {
-        super.onCreate()
-        if (boxRunner == null) {
-            boxRunner = BoxRunner(applicationContext)
-        }
-    }
+    private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
+    private val runner by lazy { BoxRunner(applicationContext) }
+    private var startJob: Job? = null
+    @Volatile private var stopping = false
+    private var destroyed = false
+    private var lastStartId = 0
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_START -> {
-                val node = intent.getSerializableExtra(EXTRA_NODE) as? Node
-                val core = (intent.getSerializableExtra(EXTRA_CORE) as? CoreConfig) ?: CoreConfig()
-                if (node != null) {
-                    startVpn(node, core)
-                } else {
-                    stopVpn()
-                }
-            }
-            ACTION_STOP -> {
-                stopVpn()
-            }
+        lastStartId = startId
+        if (stopping) return START_NOT_STICKY
+        if (intent?.action != ACTION_START) {
+            stopVpn()
+            return START_NOT_STICKY
         }
+        if (startJob != null) return START_NOT_STICKY
+        val node = IntentCompat.getSerializableExtra(intent, EXTRA_NODE, Node::class.java)
+        val core = IntentCompat.getSerializableExtra(intent, EXTRA_CORE, CoreConfig::class.java)
+        if (node == null) stopVpn(failed = true) else startVpn(node, core ?: CoreConfig())
         return START_NOT_STICKY
     }
 
     private fun startVpn(node: Node, core: CoreConfig) {
         _status.value = VpnStatus.CONNECTING
         _currentNode.value = node
-
-        val notification = createNotification("Подключение к ${node.name}...")
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                )
+            (application as EroidApplication).createNotificationChannel()
+            val notification = createNotification("Подключение к ${node.name}…")
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIFICATION_ID, notification,
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
         } catch (e: Exception) {
-            Log.w("EroidVPN", "startForeground exception: ${e.message}")
-            startForeground(NOTIFICATION_ID, notification)
+            log("Не удалось запустить службу VPN: ${e.message}")
+            stopVpn(failed = true)
+            return
         }
 
-        scope.launch(Dispatchers.IO) {
+        startJob = scope.launch {
             try {
-                // Pre-resolve VPN server hostname BEFORE VPN interface is established.
-                // At this point no TUN is active yet, so system DNS works normally
-                // and doesn't loop through the VPN tunnel.
-                val resolvedNode = resolveNodeAddress(node)
-
-                val rulesDir = java.io.File(filesDir, "rules")
-                (application as? EroidApplication)?.extractRuleSets()
-
-                val generator = ConfigGenerator()
-                val configJson = generator.generateJson(resolvedNode, core, rulesDir)
-
-                val started = boxRunner?.start(configJson, this@EroidVpnService) ?: false
-                if (!started) {
-                    _status.value = VpnStatus.ERROR
-                    stopSelf()
-                    return@launch
+                val started = withContext(Dispatchers.IO) {
+                    val resolved = resolveNodeAddress(node)
+                    ensureActive()
+                    (application as EroidApplication).extractRuleSets()
+                    val config = ConfigGenerator().generateJson(resolved, core, java.io.File(filesDir, "rules"))
+                    ensureActive()
+                    runner.start(config, this@EroidVpnService) {
+                        scope.launch { stopVpn() }
+                    }
                 }
-
-                _status.value = VpnStatus.CONNECTED
-                val notif = createNotification("Подключено: ${node.name}")
-                val manager = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
-                manager.notify(NOTIFICATION_ID, notif)
-
+                if (!started) {
+                    stopVpn(failed = true)
+                } else if (!stopping) {
+                    _status.value = VpnStatus.CONNECTED
+                    getSystemService(android.app.NotificationManager::class.java)
+                        .notify(NOTIFICATION_ID, createNotification("Подключено: ${node.name}"))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: LinkageError) {
+                log("Ошибка загрузки ядра (${Build.SUPPORTED_ABIS.joinToString()}): ${e.message}")
+                stopVpn(failed = true)
             } catch (e: Exception) {
-                Log.e("EroidVPN", "startVpn error", e)
-                _status.value = VpnStatus.ERROR
-                stopVpn()
+                log("Ошибка подключения: ${e.message}")
+                stopVpn(failed = true)
             }
         }
     }
@@ -160,6 +153,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
             null
         } ?: run {
             log("[EROID] Системный DNS не ответил, опрос 8.8.8.8...")
+            if (stopping) return node
             resolveViaUdpDns(host, "8.8.8.8")
                 ?: resolveViaUdpDns(host, "77.88.8.8")
                 ?: resolveViaUdpDns(host, "1.1.1.1")
@@ -181,6 +175,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
     }
 
     private fun resolveViaUdpDns(domain: String, dnsServer: String): String? {
+        if (stopping) return null
         var socket: java.net.DatagramSocket? = null
         return try {
             socket = java.net.DatagramSocket().apply { soTimeout = 2500 }
@@ -253,33 +248,54 @@ class EroidVpnService : VpnService(), PlatformInterface {
         }
     }
 
-    private fun stopVpn() {
-        _status.value = VpnStatus.DISCONNECTED
-        _currentNode.value = null
-
-        boxRunner?.stop()
-
-        try {
-            vpnInterface?.close()
-        } catch (_: Exception) {}
-        vpnInterface = null
-
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } else {
-                @Suppress("DEPRECATION")
-                stopForeground(true)
+    // All shutdown paths run on Main. A late DNS result or native callback
+    // must not re-establish a tunnel after a stop request.
+    private fun stopVpn(failed: Boolean = false) {
+        if (stopping) return
+        stopping = true
+        _status.value = VpnStatus.DISCONNECTING
+        val starting = startJob
+        starting?.cancel()
+        scope.launch {
+            try {
+                starting?.join()
+                withContext(Dispatchers.IO) { runner.stop() }
+            } finally {
+                closeDefaultInterfaceMonitor(null)
+                closeTun()
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                _currentNode.value = null
+                if (!destroyed) stopSelfResult(lastStartId)
+                _status.value = if (failed) VpnStatus.ERROR else VpnStatus.DISCONNECTED
+                scope.cancel()
             }
-        } catch (_: Exception) {}
-        stopSelf()
+        }
+    }
+
+    @Synchronized
+    private fun closeTun() {
+        val fd = vpnInterface
+        vpnInterface = null
+        runCatching { fd?.close() }.onFailure { Log.w("EroidVPN", "closeTun", it) }
+    }
+
+    override fun onRevoke() {
+        scope.launch { stopVpn() }
+    }
+
+    override fun onDestroy() {
+        destroyed = true
+        stopVpn()
+        super.onDestroy()
     }
 
     // ==========================================
     // PlatformInterface Implementation for libbox
     // ==========================================
 
+    @Synchronized
     override fun openTun(options: TunOptions): Int {
+        check(!stopping) { "VPN остановлен" }
         val builder = Builder().setSession("EROID VPN")
         val mtu = if (options.mtu in 1280..9000) options.mtu else 1500
         builder.setMtu(mtu)
@@ -346,9 +362,11 @@ class EroidVpnService : VpnService(), PlatformInterface {
         } catch (_: Exception) {}
 
         val pfd = builder.establish() ?: throw IllegalStateException("Не удалось создать VPN интерфейс")
+        closeTun()
         vpnInterface = pfd
         log("[EROID] VPN интерфейс создан (fd=${pfd.fd}, MTU=$mtu)")
-        return pfd.detachFd()
+        // libbox duplicates the borrowed descriptor. Android must close the original.
+        return pfd.fd
     }
 
     private fun findPhysicalNetwork(): Network? {
@@ -372,12 +390,13 @@ class EroidVpnService : VpnService(), PlatformInterface {
 
     override fun autoDetectInterfaceControl(fd: Int) {
         val ok = protect(fd)
-        if (!ok) log("[EROID] WARN: protect(fd=$fd) �� ������!")
+        if (!ok) log("[EROID] WARN: protect(fd=$fd) не выполнен")
     }
 
     override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
 
     override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
+        if (stopping) return
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
         // Filter out TUN/VPN interfaces — only report physical ones (wlan0, rmnet, eth0)
@@ -386,6 +405,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
         }
 
         fun sendUpdate(network: Network?) {
+            if (stopping) return
             val net = network ?: findPhysicalNetwork() ?: return
             val caps = cm.getNetworkCapabilities(net) ?: return
             // Skip VPN networks — Sing-Box must route outbound through the physical NIC
@@ -418,6 +438,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) { sendUpdate(network) }
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) { sendUpdate(network) }
         }
+        closeDefaultInterfaceMonitor(null)
         netCallback = callback
 
         val request = NetworkRequest.Builder()
@@ -559,7 +580,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
         }
         val pLaunch = PendingIntent.getActivity(
             this, 0, launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         val stopIntent = Intent(this, EroidVpnService::class.java).apply {
@@ -567,13 +588,13 @@ class EroidVpnService : VpnService(), PlatformInterface {
         }
         val pStop = PendingIntent.getService(
             this, 1, stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         return NotificationCompat.Builder(this, EroidApplication.CHANNEL_ID)
             .setContentTitle("EROID VPN")
             .setContentText(text)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_vpn)
             .setContentIntent(pLaunch)
             .addAction(0, getString(R.string.disconnect), pStop)
             .setOngoing(true)
@@ -581,8 +602,4 @@ class EroidVpnService : VpnService(), PlatformInterface {
             .build()
     }
 
-    override fun onDestroy() {
-        stopVpn()
-        super.onDestroy()
-    }
 }

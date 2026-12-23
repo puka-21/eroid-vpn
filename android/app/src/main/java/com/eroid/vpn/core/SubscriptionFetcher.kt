@@ -41,27 +41,31 @@ class SubscriptionFetcher(private val context: Context) {
         if (!customHwid.isNullOrBlank()) {
             return customHwid.trim()
         }
-        val androidId = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
-        return if (!androidId.isNullOrBlank()) {
-            "android-$androidId"
-        } else {
-            "android-${Build.SERIAL.takeIf { it != "unknown" } ?: "default-hwid-device"}"
-        }
+        val androidId = runCatching {
+            Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+        }.getOrNull()
+        return if (!androidId.isNullOrBlank()) "android-$androidId" else "android-default-hwid-device"
     }
 
     suspend fun fetch(url: String, customHwid: String? = null): FetchResult = withContext(Dispatchers.IO) {
-        val hwid = getHardwareId(customHwid)
-        val request = Request.Builder()
-            .url(url.trim())
-            .addHeader("User-Agent", "INCY/4.0.1 (Android; ru)")
-            .addHeader("x-hwid", hwid)
-            .addHeader("x-device-os", "Android ${Build.VERSION.RELEASE}")
-            .addHeader("x-device-model", Build.MODEL)
-            .addHeader("x-device-name", Build.DEVICE)
-            .addHeader("x-device-brand", Build.MANUFACTURER)
-            .build()
-
+        if (url.isBlank()) return@withContext FetchResult.Error("Добавьте ссылку на подписку.")
         try {
+            if (url.startsWith("vless://") || url.startsWith("trojan://") || url.startsWith("wireguard://")) {
+                val nodes = parseNodes(url)
+                return@withContext if (nodes.isEmpty()) FetchResult.Error("Некорректная ссылка на сервер.")
+                else FetchResult.Success(nodes, "", false, false)
+            }
+            val hwid = getHardwareId(customHwid)
+            fun headerValue(value: String) = value.filter { it in ' '..'~' }.trim()
+            val request = Request.Builder()
+                .url(url.trim())
+                .addHeader("User-Agent", "INCY/4.0.1 (Android; ru)")
+                .addHeader("x-hwid", headerValue(hwid))
+                .addHeader("x-device-os", headerValue("Android ${Build.VERSION.RELEASE}"))
+                .addHeader("x-device-model", headerValue(Build.MODEL))
+                .addHeader("x-device-name", headerValue(Build.DEVICE))
+                .addHeader("x-device-brand", headerValue(Build.MANUFACTURER))
+                .build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     return@withContext FetchResult.Error("HTTP Error: ${response.code}")
@@ -114,8 +118,12 @@ class SubscriptionFetcher(private val context: Context) {
                     announce = announce
                 )
             }
-        } catch (e: Exception) {
-            FetchResult.Error("Ошибка загрузки: ${e.localizedMessage ?: e.message}")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: IllegalArgumentException) {
+            FetchResult.Error("Проверьте ссылку на подписку. Она должна начинаться с https:// или http://.")
+        } catch (_: Exception) {
+            FetchResult.Error("Не удалось загрузить подписку. Проверьте сеть и повторите попытку.")
         }
     }
 

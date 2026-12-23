@@ -1,0 +1,253 @@
+package com.eroid.vpn.ui
+
+import android.net.Uri
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.eroid.vpn.model.*
+import com.eroid.vpn.ui.theme.LocalThemeColors
+
+private fun SubscriptionProfile.label(index: Int) =
+    "${index+1} · ${Uri.parse(url).host ?: "Локальный профиль"}"
+
+@Composable
+private fun Action(label: String, enabled: Boolean = true, color: Color = LocalThemeColors.current.primary, click: () -> Unit) {
+    val c = LocalThemeColors.current
+    OutlinedButton(click, enabled = enabled, shape = RoundedCornerShape(9.dp),
+        border = BorderStroke(1.dp,c.border), contentPadding = PaddingValues(horizontal = 12.dp,vertical = 7.dp),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = color,containerColor = c.surfaceElevated)) {
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun Choice(label: String, choices: List<String>, onSelect: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton({ open = true },Modifier.fillMaxWidth(),shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp,LocalThemeColors.current.border)) {
+            Text(label,Modifier.weight(1f),maxLines = 1,overflow = TextOverflow.Ellipsis)
+            Icon(Icons.Outlined.ExpandMore,null)
+        }
+        DropdownMenu(expanded = open,onDismissRequest = {open = false}) {
+            choices.forEachIndexed { i, text ->
+                DropdownMenuItem(text = { Text(text) },onClick = { open = false; onSelect(i) })
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun Subscriptions(profiles: List<SubscriptionProfile>, errors: Map<String,String>, loading: Boolean,
+    busy: Boolean, servers: (String?) -> Unit, refresh: (List<String>) -> Unit, add: (List<String>) -> Unit,
+    remove: (SubscriptionProfile) -> Unit, copy: (String) -> Unit) {
+    val c = LocalThemeColors.current
+    var input by rememberSaveable { mutableStateOf("") }
+    var deleting by remember { mutableStateOf<SubscriptionProfile?>(null) }
+    val links = remember(input) { input.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList() }
+    val invalid = links.any { link ->
+        val uri = Uri.parse(link)
+        uri.scheme !in listOf("https","http","vless","trojan","wireguard") || uri.host.isNullOrBlank() || link.any { it.isWhitespace() }
+    }
+    LazyColumn(Modifier.fillMaxSize(),contentPadding = PaddingValues(vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Heading("Подписки")
+            if (profiles.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Action(if (loading) "Загрузка…" else "Обновить все", !busy) { refresh(profiles.map { it.url }) }
+                Action("Серверы (${profiles.sumOf { it.servers.size }})") { servers(null) }
+            }
+        }
+        item {
+            Panel {
+                Text("Добавить подписки", fontWeight = FontWeight.Bold)
+                Text("Вставьте ссылки на подписки или серверы, каждую с новой строки.",color = c.secondaryText,fontSize = 14.sp)
+                OutlinedTextField(input, {input = it}, Modifier.fillMaxWidth(), minLines = 3, maxLines = 6,
+                    placeholder = { Text("https://…\nhttps://…") }, isError = invalid, shape = RoundedCornerShape(10.dp))
+                if (invalid) Text("Проверьте ссылки. Поддерживаются HTTP(S), VLESS, Trojan и WireGuard.",color = c.pingBad,fontSize = 13.sp)
+                Action("Добавить", !busy && links.isNotEmpty() && !invalid) { add(links); input = "" }
+            }
+        }
+        itemsIndexed(profiles) { i, source ->
+            Panel {
+                Text(source.label(i),fontWeight = FontWeight.Bold)
+                errors[source.url]?.let { msg ->
+                    Text(msg,color = c.pingBad,fontSize = 13.sp)
+                    if (source.servers.isNotEmpty()) Text("Сохранены прежние серверы",fontSize = 13.sp,color = c.secondaryText)
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Action("Серверы (${source.servers.size})",source.servers.isNotEmpty()) { servers(source.url) }
+                    if (source.url.isNotBlank()) {
+                        Action("Обновить",!busy) { refresh(listOf(source.url)) }
+                        Action("Копировать") { copy(source.url) }
+                    }
+                    Action("Удалить",!busy,c.pingBad) { deleting = source }
+                }
+            }
+        }
+    }
+    deleting?.let { profile ->
+        AlertDialog(onDismissRequest = { deleting = null },title = {Text("Удалить подписку?")},
+            text = {Text("Её серверы исчезнут из списка на этом устройстве.")},
+            confirmButton = {TextButton({ remove(profile); deleting = null }) {Text("Удалить",color = c.pingBad)}},
+            dismissButton = {TextButton({deleting = null}) {Text("Отмена")}})
+    }
+}
+
+@Composable
+fun ServerList(profiles: List<SubscriptionProfile>, current: Int, filter: String?, busy: Boolean, pinging: Boolean,
+    onFilter: (String?) -> Unit, refresh: () -> Unit, ping: () -> Unit, add: () -> Unit, select: (Int) -> Unit) {
+    val c = LocalThemeColors.current
+    var search by rememberSaveable { mutableStateOf("") }
+    val visible = remember(profiles, filter, search) {
+        var index = 0
+        buildList {
+            profiles.forEachIndexed { source, profile ->
+                profile.servers.forEach { node ->
+                    if ((filter == null || filter == profile.url) &&
+                        listOf(node.name,node.protocol,node.address).any { it.contains(search.trim(),true) }) {
+                        add(Triple(index,source,node))
+                    }
+                    index++
+                }
+            }
+        }
+    }
+    Column(Modifier.fillMaxSize().padding(top = 14.dp),verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Heading("Серверы · ${visible.size}")
+        if (profiles.none { it.servers.isNotEmpty() }) {
+            LinkRow(Icons.Outlined.Link,"Подписки","Добавить или обновить серверы",add)
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Action(if (pinging) "Замер…" else "Замерить пинг",!busy,click = ping)
+                Action("Обновить все",!busy,click = refresh)
+            }
+            if (profiles.size > 1) {
+                val labels = listOf("Все подписки") + profiles.mapIndexed { i, p -> p.label(i) }
+                Choice(labels[profiles.indexOfFirst {it.url==filter}+1],labels) { onFilter(profiles.getOrNull(it-1)?.url) }
+            }
+            OutlinedTextField(search,{ search = it },Modifier.fillMaxWidth(),singleLine = true,
+                placeholder = { Text("Поиск по названию или протоколу",fontSize = 14.sp) },
+                leadingIcon = { Icon(Icons.Outlined.Search,null) }, shape = RoundedCornerShape(10.dp))
+            if (visible.isEmpty()) Text("Ничего не найдено",color = c.textMuted)
+            LazyColumn(Modifier.weight(1f),contentPadding = PaddingValues(vertical = 6.dp),verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                items(visible,key = { it.first }) { (i, source, node) ->
+                    val chosen = current == i
+                    Surface(onClick = { select(i) },modifier = Modifier.fillMaxWidth(),shape = RoundedCornerShape(10.dp),
+                        color = if (chosen) c.primary.copy(.1f) else c.surfaceElevated.copy(.83f),
+                        border = BorderStroke(1.dp,if (chosen) c.primary.copy(.45f) else c.border)) {
+                        Row(Modifier.padding(14.dp),verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text(node.name,fontSize = 15.sp,fontWeight = FontWeight.Bold,maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,color = if (chosen) c.primary else c.primaryText)
+                                Text(node.protocol + if (profiles.size>1) "  ·  Подписка ${source+1}" else "",
+                                    color = c.secondaryText,fontSize = 13.sp)
+                            }
+                            val ms = node.pingMs
+                            Text(ms?.let { "$it мс" } ?: "—",color = when { ms == null -> c.textMuted; ms < 120 -> c.pingGood; else -> c.pingMedium })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PageColumn(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),content = content)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SettingsPanel(settings: AppSettings, hwid: String, save: (AppSettings) -> Unit, navigate: (Page) -> Unit,
+    copy: (String) -> Unit, paste: () -> Unit, bot: () -> Unit) {
+    val c = LocalThemeColors.current
+    PageColumn {
+        Heading("Настройки")
+        LinkRow(Icons.Outlined.Link,"Подписки","Ссылки и список серверов") { navigate(Page.Subscriptions) }
+        Panel {
+            Text("Тема оформления",fontWeight = FontWeight.Bold)
+            Choice(settings.theme.displayName,AppTheme.entries.map { it.displayName }) { save(settings.copy(theme = AppTheme.entries[it])) }
+        }
+        Panel {
+            Text("Идентификатор устройства",fontWeight = FontWeight.Bold)
+            OutlinedTextField(settings.customHwid, {save(settings.copy(customHwid = it.trim()))},
+                Modifier.fillMaxWidth(),singleLine = true, label = {Text("HWID")},placeholder = {Text(hwid)})
+            if (settings.customHwid.isEmpty()) Text(hwid,color = c.secondaryText,fontSize = 13.sp)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Action("Копировать") { copy(hwid) }
+                Action("Вставить",click = paste)
+                Action("Сбросить") { save(settings.copy(customHwid = "")) }
+                Action("Бот @ruvpn",click = bot)
+            }
+        }
+        LinkRow(Icons.Outlined.VerifiedUser,"Маршрутизация и защита","Параметры ядра") { navigate(Page.Protection) }
+        LinkRow(Icons.AutoMirrored.Outlined.ReceiptLong,"Журнал","События sing-box") { navigate(Page.Logs) }
+    }
+}
+
+@Composable
+private fun Toggle(label: String, checked: Boolean, change: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(label,Modifier.weight(1f),fontSize = 14.sp)
+        Switch(checked,change)
+    }
+}
+
+@Composable
+fun Protection(core: CoreConfig, save: (CoreConfig) -> Unit) {
+    PageColumn {
+        Heading("Маршрутизация и защита")
+        Panel {
+            Text("Правила маршрутизации",fontWeight = FontWeight.Bold)
+            Toggle("Сайты РФ напрямую (GeoSite RU)",core.enableGeoSiteRu) {save(core.copy(enableGeoSiteRu = it))}
+            Toggle("IP-адреса РФ напрямую (GeoIP RU)",core.enableGeoIpRu) {save(core.copy(enableGeoIpRu = it))}
+            Toggle("Блокировка рекламы",core.enableAdBlock) {save(core.copy(enableAdBlock = it))}
+            Toggle("Блокировка QUIC (HTTP/3)",core.blockQuic) {save(core.copy(blockQuic = it))}
+            Text("Изменения применятся при следующем подключении.", fontSize = 13.sp,color = LocalThemeColors.current.secondaryText)
+        }
+        Panel {
+            Text("Параметры sing-box",fontWeight = FontWeight.Bold)
+            Text("Стек TUN   ·   ${core.stack.uppercase()}")
+            Text("Отпечаток uTLS   ·   ${core.utlsFingerprint}")
+            Text("MTU   ·   ${core.mtu}")
+        }
+    }
+}
+
+@Composable
+fun LogPanel(logs: List<String>, clear: () -> Unit, copy: () -> Unit) {
+    val c = LocalThemeColors.current
+    Column(Modifier.fillMaxSize().padding(vertical = 16.dp),verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Heading("Журнал sing-box")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Action("Копировать",logs.isNotEmpty(),click = copy)
+            Action("Очистить",logs.isNotEmpty(),click = clear)
+        }
+        if (logs.isEmpty()) Text("Здесь появятся события подключения.",color = c.textMuted)
+        LazyColumn(Modifier.fillMaxWidth().weight(1f),verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(logs) { Text(it,fontFamily = FontFamily.Monospace,fontSize = 12.sp,lineHeight = 16.sp,
+                color = if (it.contains("error",true)) c.pingBad else c.secondaryText) }
+        }
+    }
+}

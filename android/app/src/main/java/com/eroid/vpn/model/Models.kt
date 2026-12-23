@@ -74,18 +74,47 @@ data class CoreConfig(
     var customBypassDomains: List<String> = listOf("gosuslugi.ru", "sberbank.ru", "tbank.ru", "vk.com", "yandex.ru")
 ) : Serializable
 
+data class SubscriptionProfile(
+    val url: String,
+    val servers: List<Node> = emptyList()
+) : Serializable
+
 data class AppSettings(
     var subscriptionUrl: String = "",
     var customHwid: String = "",
     var selectedNodeIndex: Int = 0,
     var theme: AppTheme = AppTheme.NORDIC,
     var core: CoreConfig = CoreConfig(),
-    var nodes: MutableList<Node> = mutableListOf()
-) : Serializable
+    var nodes: MutableList<Node> = mutableListOf(), // cache used before 1.1
+    val subscriptions: List<SubscriptionProfile> = emptyList()
+) : Serializable {
+    fun withProfiles(profiles: List<SubscriptionProfile>): AppSettings {
+        // Hold the selection in its original subscription even when another one changes size.
+        var offset = selectedNodeIndex
+        val source = subscriptions.firstOrNull { profile ->
+            if (offset in profile.servers.indices) true else {
+                offset -= profile.servers.size
+                false
+            }
+        }
+        val previous = source?.servers?.getOrNull(offset)
+        val index = profiles.indexOfFirst { it.url == source?.url }
+        val selected = if (index < 0 || previous == null || profiles[index].servers.isEmpty()) 0 else {
+            val servers = profiles[index].servers
+            val exact = servers.indexOfFirst { previous.rawUri.isNotBlank() && it.rawUri == previous.rawUri }
+            val pos = if (exact >= 0) exact else servers.indexOfFirst {
+                it.name == previous.name && it.address == previous.address && it.port == previous.port && it.type == previous.type
+            }
+            profiles.take(index).sumOf { it.servers.size } + pos.coerceAtLeast(0)
+        }
+        return copy(subscriptions = profiles, selectedNodeIndex = selected)
+    }
+}
 
 enum class VpnStatus {
     DISCONNECTED,
     CONNECTING,
     CONNECTED,
+    DISCONNECTING,
     ERROR
 }

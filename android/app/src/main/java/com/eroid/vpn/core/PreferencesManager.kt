@@ -3,6 +3,7 @@ package com.eroid.vpn.core
 import android.content.Context
 import android.content.SharedPreferences
 import com.eroid.vpn.model.AppSettings
+import com.eroid.vpn.model.SubscriptionProfile
 import com.google.gson.Gson
 
 class PreferencesManager(context: Context) {
@@ -26,7 +27,13 @@ class PreferencesManager(context: Context) {
             if (settings.core.stack.equals("mixed", ignoreCase = true) || settings.core.stack.isBlank()) {
                 settings.core.stack = "gvisor"
             }
-            settings
+            val profiles = if (settings.subscriptions.isEmpty() &&
+                (settings.subscriptionUrl.isNotBlank() || settings.nodes.isNotEmpty())) {
+                listOf(SubscriptionProfile(settings.subscriptionUrl.trim(), settings.nodes))
+            } else settings.subscriptions
+            val count = profiles.sumOf { it.servers.size }
+            settings.copy(subscriptions = profiles, subscriptionUrl = "", nodes = mutableListOf(),
+                selectedNodeIndex = settings.selectedNodeIndex.takeIf { it in 0 until count } ?: 0)
         } catch (_: Exception) {
             AppSettings()
         }

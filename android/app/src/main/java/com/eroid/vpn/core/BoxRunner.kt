@@ -6,9 +6,8 @@ import io.nekohasekai.libbox.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -20,43 +19,32 @@ class BoxRunner(private val context: Context) {
     }
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private val _logs = MutableSharedFlow<String>(replay = 50)
-    val logs: SharedFlow<String> = _logs.asSharedFlow()
-
+    private var clientJob: Job? = null
     private var commandServer: CommandServer? = null
     private var commandClient: CommandClient? = null
-
-    @Volatile
-    var isRunning: Boolean = false
-        private set
 
     private fun ensureSetup() {
         if (!isSetupDone) {
             synchronized(BoxRunner::class.java) {
                 if (!isSetupDone) {
-                    try {
-                        val baseDir = context.filesDir
-                        val workingDir = File(baseDir, "working").apply { mkdirs() }
-                        val tempDir = File(context.cacheDir, "temp").apply { mkdirs() }
+                    val baseDir = context.filesDir
+                    val workingDir = File(baseDir, "working").apply { mkdirs() }
+                    val tempDir = File(context.cacheDir, "temp").apply { mkdirs() }
 
-                        val options = SetupOptions().apply {
-                            basePath = baseDir.absolutePath
-                            workingPath = workingDir.absolutePath
-                            tempPath = tempDir.absolutePath
-                        }
-                        Libbox.setup(options)
-                        isSetupDone = true
-                        Log.d("BoxRunner", "Libbox.setup initialized with workingPath: ${workingDir.absolutePath}")
-                    } catch (e: Exception) {
-                        Log.e("BoxRunner", "Libbox.setup error", e)
+                    val options = SetupOptions().apply {
+                        basePath = baseDir.absolutePath
+                        workingPath = workingDir.absolutePath
+                        tempPath = tempDir.absolutePath
                     }
+                    Libbox.setup(options)
+                    isSetupDone = true
+                    Log.d("BoxRunner", "Libbox.setup initialized with workingPath: ${workingDir.absolutePath}")
                 }
             }
         }
     }
 
-    fun start(configJson: String, platformInterface: PlatformInterface): Boolean {
-        stop()
+    fun start(configJson: String, platformInterface: PlatformInterface, onStopped: () -> Unit): Boolean {
 
         return try {
             ensureSetup()
@@ -71,7 +59,7 @@ class BoxRunner(private val context: Context) {
 
                 override fun serviceStop() {
                     emitLog("[SingBox] Сервис остановлен.")
-                    isRunning = false
+                    onStopped()
                 }
 
                 override fun writeDebugMessage(message: String?) {
@@ -89,14 +77,13 @@ class BoxRunner(private val context: Context) {
             emitLog("[EROID] Инициализация ядра Sing-Box 1.14 через libbox.aar...")
 
             val server = Libbox.newCommandServer(handler, platformInterface)
+            commandServer = server
             server.start()
             server.startOrReloadService(configJson, OverrideOptions())
 
-            commandServer = server
-            isRunning = true
 
             // Подключаем CommandClient для получения реальных логов работы Sing-Box в реальном времени
-            scope.launch {
+            clientJob = scope.launch {
                 try {
                     kotlinx.coroutines.delay(200)
                     val clientOptions = CommandClientOptions().apply {
@@ -133,8 +120,8 @@ class BoxRunner(private val context: Context) {
                         override fun writeStatus(status: StatusMessage?) {}
                     }
                     val client = Libbox.newCommandClient(clientHandler, clientOptions)
-                    client.connect()
                     commandClient = client
+                    client.connect()
                 } catch (e: Exception) {
                     Log.w("BoxRunner", "CommandClient connect failed: ${e.message}")
                 }
@@ -150,24 +137,17 @@ class BoxRunner(private val context: Context) {
 
     private fun emitLog(msg: String) {
         com.eroid.vpn.service.EroidVpnService.log(msg)
-        scope.launch { _logs.emit(msg) }
     }
 
-    fun stop() {
-        isRunning = false
-
-        try {
-            commandClient?.disconnect()
-        } catch (_: Exception) {}
+    suspend fun stop() {
+        clientJob?.cancelAndJoin()
+        clientJob = null
+        runCatching { commandClient?.disconnect() }.onFailure { Log.w("BoxRunner", "disconnect", it) }
         commandClient = null
-
-        commandServer?.let {
-            try {
-                it.closeService()
-                it.close()
-            } catch (_: Exception) {}
-            commandServer = null
-        }
+        val server = commandServer
+        commandServer = null
+        runCatching { server?.closeService() }.onFailure { Log.w("BoxRunner", "closeService", it) }
+        runCatching { server?.close() }.onFailure { Log.w("BoxRunner", "close", it) }
         emitLog("[EROID] Sing-Box остановлен.")
     }
 }
