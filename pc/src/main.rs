@@ -14,7 +14,7 @@ use app::VpnApp;
 use eframe::egui::Vec2;
 
 fn main() -> eframe::Result<()> {
-    // Automatically elevate to Administrator so TUN mode works without manual run_admin.bat
+    // Request administrator rights for TUN mode.
     if !runner::is_admin() {
         runner::restart_as_admin();
         return Ok(());

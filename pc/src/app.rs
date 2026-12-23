@@ -158,12 +158,23 @@ impl VpnApp {
 
     fn check_active_config_syntax(&mut self) {
         if let Some(cfg) = self.current_generated_config() {
-            let base_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-            let bin = base_dir.join("bin").join("sing-box.exe");
-            let temp_path = base_dir.join("check_tmp.json");
+            let bin_dir = match crate::embed::ensure_binaries_extracted() {
+                Ok(dir) => dir,
+                Err(error) => {
+                    self.syntax_check_result =
+                        Some((false, format!("Не удалось подготовить ядро: {error}")));
+                    return;
+                }
+            };
+            let bin = bin_dir.join("sing-box.exe");
+            let temp_path = bin_dir.join(format!("check-{}.json", std::process::id()));
 
             if let Ok(s) = serde_json::to_string_pretty(&cfg) {
-                let _ = std::fs::write(&temp_path, s);
+                if let Err(error) = std::fs::write(&temp_path, s) {
+                    self.syntax_check_result =
+                        Some((false, format!("Ошибка записи конфигурации: {error}")));
+                    return;
+                }
                 let mut cmd = std::process::Command::new(bin);
                 cmd.args(["check", "-c"]).arg(&temp_path);
 

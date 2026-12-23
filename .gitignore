@@ -28,3 +28,7 @@ android/*.apk
 android/captures/
 .externalNativeBuild/
 .cxx/
+
+# Local executables and Windows batch files
+*.exe
+*.bat
