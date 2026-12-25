@@ -122,9 +122,6 @@ fn apply_selection(config: &mut Value, traffic: &Traffic) {
     };
     let mut routes = vec![json!({"port": 53, "action":"hijack-dns"})];
     if traffic.mode == TrafficMode::Sites {
-        // A browser launched from the site list uses the explicit local proxy.
-        // Its media, API calls and redirects must not depend on the destination host.
-        routes.insert(0, json!({"inbound":["mixed-in"],"outbound":"proxy-out"}));
         routes.push(json!({"action":"sniff", "timeout":"500ms"}));
         routes.push(json!({"protocol":"dns", "action":"hijack-dns"}));
         config["dns"]["reverse_mapping"] = json!(true);
@@ -293,8 +290,6 @@ mod tests {
         let rules = cfg["route"]["rules"].as_array().unwrap();
         assert_eq!(cfg["route"]["final"], "direct");
         assert_eq!(cfg["dns"]["final"], "dns-direct");
-        assert_eq!(rules[0]["inbound"], json!(["mixed-in"]));
-        assert_eq!(rules[0]["outbound"], "proxy-out");
         assert!(rules.iter().any(|r| r["action"] == "sniff"));
         let selected = rules.last().unwrap();
         assert_eq!(selected["domain_suffix"], json!(["vk.com", "example.ru"]));

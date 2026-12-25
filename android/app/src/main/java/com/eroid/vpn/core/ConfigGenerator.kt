@@ -10,7 +10,7 @@ class ConfigGenerator {
 
     private val gson = GsonBuilder().setPrettyPrinting().create()
 
-    fun generateJson(node: Node, core: CoreConfig, rulesDir: File? = null, webPort: Int? = null): String {
+    fun generateJson(node: Node, core: CoreConfig, rulesDir: File? = null): String {
         val traffic = core.traffic
         require(!traffic.empty) { "Список для VPN пуст" }
         val root = JsonObject()
@@ -81,15 +81,6 @@ class ConfigGenerator {
             addProperty("strict_route", false)
         }
         inbounds.add(tun)
-        if (traffic.mode == TrafficMode.SITES && webPort != null) {
-            require(webPort in 1..65535)
-            inbounds.add(JsonObject().apply {
-                addProperty("type", "http")
-                addProperty("tag", "web-in")
-                addProperty("listen", "127.0.0.1")
-                addProperty("listen_port", webPort)
-            })
-        }
         root.add("inbounds", inbounds)
 
         // 4. Outbounds
@@ -140,14 +131,6 @@ class ConfigGenerator {
             }
 
             val rules = JsonArray()
-
-            if (traffic.mode == TrafficMode.SITES && webPort != null) {
-                // All subresources of the dedicated browser share this ingress.
-                rules.add(JsonObject().apply {
-                    addProperty("inbound", "web-in")
-                    addProperty("outbound", "proxy")
-                })
-            }
 
             // Identify HTTP, TLS and QUIC before evaluating domain rules.
             rules.add(JsonObject().apply {

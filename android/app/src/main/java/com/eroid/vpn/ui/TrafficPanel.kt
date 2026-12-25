@@ -41,7 +41,7 @@ private fun launchableApps(context: Context): List<AppItem> {
 }
 
 @Composable
-fun TrafficPanel(traffic: Traffic, active: Traffic?, openSite: (String) -> Unit, save: (Traffic) -> Unit) {
+fun TrafficPanel(traffic: Traffic, active: Traffic?, save: (Traffic) -> Unit) {
     val c = LocalThemeColors.current
     val context = LocalContext.current.applicationContext
     val focus = LocalFocusManager.current
@@ -94,7 +94,7 @@ fun TrafficPanel(traffic: Traffic, active: Traffic?, openSite: (String) -> Unit,
                 Text(when (traffic.mode) {
                     TrafficMode.ALL -> "VPN работает для всего устройства с учётом ваших исключений."
                     TrafficMode.APPS -> "Отметьте приложения для VPN. Остальные подключатся напрямую."
-                    TrafficMode.SITES -> "Нажмите «Открыть через VPN», чтобы видео и другие ресурсы с любых доменов тоже шли через VPN. В обычном браузере правило охватывает только указанные сайты и поддомены."
+                    TrafficMode.SITES -> "VPN для выбранных доменов и их поддоменов. Остальной трафик идёт напрямую. Если браузер скрывает домен, выберите сам браузер в разделе «Приложения»."
                 }, color = c.secondaryText, fontSize = 14.sp, lineHeight = 20.sp)
                 if (traffic.empty) Text("Чтобы подключиться, заполните список.", color = c.pingMedium, fontSize = 13.sp)
                 if (active != null && active != traffic) {
@@ -159,12 +159,7 @@ fun TrafficPanel(traffic: Traffic, active: Traffic?, openSite: (String) -> Unit,
                     Surface(color = c.surfaceElevated, shape = RoundedCornerShape(10.dp)) {
                         Row(Modifier.fillMaxWidth().padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Outlined.Language, null, tint = c.primary)
-                            Column(Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 8.dp)) {
-                                Text(host, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                                TextButton(onClick = { openSite(host) }, contentPadding = PaddingValues(0.dp)) {
-                                    Text("Открыть через VPN", color = c.primary)
-                                }
-                            }
+                            Text(host, Modifier.weight(1f).padding(horizontal = 10.dp), fontSize = 15.sp)
                             IconButton({ save(traffic.copy(sites = traffic.sites - host)) }) {
                                 Icon(Icons.Outlined.Close, "Удалить $host", tint = c.secondaryText)
                             }

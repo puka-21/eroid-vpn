@@ -52,9 +52,6 @@ class EroidVpnService : VpnService(), PlatformInterface {
         private val _currentNode = MutableStateFlow<Node?>(null)
         val currentNode: StateFlow<Node?> = _currentNode.asStateFlow()
 
-        private val _webPort = MutableStateFlow<Int?>(null)
-        val webPort: StateFlow<Int?> = _webPort.asStateFlow()
-
         private val _activeTraffic = MutableStateFlow<Traffic?>(null)
         val activeTraffic: StateFlow<Traffic?> = _activeTraffic.asStateFlow()
 
@@ -111,15 +108,11 @@ class EroidVpnService : VpnService(), PlatformInterface {
 
         startJob = scope.launch {
             try {
-                var browserPort: Int? = null
                 val started = withContext(Dispatchers.IO) {
                     val resolved = resolveNodeAddress(node)
                     ensureActive()
                     (application as EroidApplication).extractRuleSets()
-                    if (core.traffic.mode == TrafficMode.SITES) {
-                        browserPort = java.net.ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
-                    }
-                    val config = ConfigGenerator().generateJson(resolved, core, java.io.File(filesDir, "rules"), browserPort)
+                    val config = ConfigGenerator().generateJson(resolved, core, java.io.File(filesDir, "rules"))
                     ensureActive()
                     runner.start(config, this@EroidVpnService) {
                         scope.launch { stopVpn() }
@@ -128,7 +121,6 @@ class EroidVpnService : VpnService(), PlatformInterface {
                 if (!started) {
                     stopVpn(failed = true)
                 } else if (!stopping) {
-                    _webPort.value = browserPort
                     _status.value = VpnStatus.CONNECTED
                     getSystemService(android.app.NotificationManager::class.java)
                         .notify(NOTIFICATION_ID, createNotification("Подключено: ${node.name}"))
@@ -267,7 +259,6 @@ class EroidVpnService : VpnService(), PlatformInterface {
     private fun stopVpn(failed: Boolean = false) {
         if (stopping) return
         stopping = true
-        _webPort.value = null
         _status.value = VpnStatus.DISCONNECTING
         val starting = startJob
         starting?.cancel()

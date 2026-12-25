@@ -1,6 +1,10 @@
 use super::*;
 use crate::types::Traffic;
 use url::{Host, Url};
+use windows_sys::Win32::{
+    Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+    System::Diagnostics::ToolHelp::*,
+};
 
 #[derive(Default)]
 pub(super) struct Editor {
@@ -72,45 +76,30 @@ fn exe_name(value: &str) -> Option<String> {
 
 fn processes() -> Vec<String> {
     let mut names = std::collections::BTreeSet::new();
-    for (_, file) in crate::runner::process_snapshot() {
-        if let Some(name) = exe_name(&file) {
-            names.insert(name);
+    // A local snapshot contains the executable basename even for processes
+    // whose command line or full path we cannot access.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return vec![];
         }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut ok = Process32FirstW(snapshot, &mut entry);
+        while ok != 0 {
+            let end = entry
+                .szExeFile
+                .iter()
+                .position(|&v| v == 0)
+                .unwrap_or(entry.szExeFile.len());
+            if let Some(name) = exe_name(&String::from_utf16_lossy(&entry.szExeFile[..end])) {
+                names.insert(name);
+            }
+            ok = Process32NextW(snapshot, &mut entry);
+        }
+        CloseHandle(snapshot);
     }
     names.into_iter().collect()
-}
-
-fn open_site(host: &str, port: u16) -> Result<(), String> {
-    let host = normalize_site(host).ok_or("Проверьте домен сайта.")?;
-    let browser = ["ProgramFiles", "ProgramFiles(x86)"]
-        .into_iter()
-        .filter_map(std::env::var_os)
-        .flat_map(|base| {
-            [
-                r"Microsoft\Edge\Application\msedge.exe",
-                r"Google\Chrome\Application\chrome.exe",
-            ]
-            .map(|file| PathBuf::from(&base).join(file))
-        })
-        .find(|path| path.is_file())
-        .ok_or("Для отдельного окна требуется Microsoft Edge или Google Chrome.")?;
-    // Separate profile prevents an existing browser instance from discarding our proxy flags.
-    let profile = crate::embed::get_app_dir().join(format!("browser-{port}"));
-    std::process::Command::new(browser)
-        .arg(format!("--user-data-dir={}", profile.display()))
-        .arg(format!("--proxy-server=http://127.0.0.1:{port}"))
-        .args([
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-quic",
-            "--disable-background-networking",
-            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-            "--new-window",
-        ])
-        .arg(format!("https://{host}/"))
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    Ok(())
 }
 
 impl VpnApp {
@@ -127,7 +116,6 @@ impl VpnApp {
         let traffic = &mut self.settings.core_config.traffic;
         let editor = &mut self.traffic;
         let before = traffic.clone();
-        let mut launch = None;
         ui.label(title("Что идёт через VPN", 21.));
         panel(c, 16.).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -153,7 +141,7 @@ impl VpnApp {
             let hint = match traffic.mode {
                 TrafficMode::All => "Обычный режим с учётом ваших исключений. На главном экране можно выбрать TUN или прокси.",
                 TrafficMode::Apps => "VPN для программ с выбранными именами .exe. Остальные подключатся напрямую.",
-                TrafficMode::Sites => "Нажмите «Открыть через VPN», чтобы видео и другие ресурсы с любых доменов тоже шли через VPN. В обычном браузере правило охватывает только указанные сайты и поддомены.",
+                TrafficMode::Sites => "VPN для выбранных доменов и их поддоменов. Остальной трафик идёт напрямую. Если браузер скрывает домен, выберите сам браузер в разделе «Приложения».",
             };
             ui.label(RichText::new(hint).color(c.text_secondary));
             if traffic.mode != TrafficMode::All {
@@ -209,12 +197,11 @@ impl VpnApp {
                     ui.colored_label(c.warning, "Чтобы подключиться, заполните список.");
                 }
                 values.retain(|value| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(value).color(c.accent));
-                        if !apps && ui.button("Открыть через VPN").clicked() {
-                            launch = Some(value.clone());
-                        }
-                        !ui.button("Убрать").clicked()
+                    ui.horizontal(|ui| {
+                        let remove = ui.button("Убрать").clicked();
+                        ui.add(egui::Label::new(RichText::new(value).color(c.accent)).truncate())
+                            .on_hover_text(value);
+                        !remove
                     })
                     .inner
                 });
@@ -250,20 +237,6 @@ impl VpnApp {
             }
             self.syntax_check_result = None;
             self.save_settings();
-        }
-        if let Some(host) = launch {
-            if running && self.traffic.active.as_ref().map(|t| t.mode) != Some(TrafficMode::Sites) {
-                self.error_banner = Some("Переподключите VPN в режиме «Сайты».".into());
-                return;
-            }
-            if !running {
-                self.toggle_connection();
-            }
-            if let Some(port) = self.runner.active_port() {
-                if let Err(error) = open_site(&host, port) {
-                    self.error_banner = Some(error);
-                }
-            }
         }
     }
 }

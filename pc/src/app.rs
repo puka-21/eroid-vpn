@@ -125,11 +125,6 @@ impl VpnApp {
 
     fn update_channels(&mut self) {
         while let Ok(line) = self.log_rx.try_recv() {
-            if line.contains("FATAL") && self.error_banner.is_none() {
-                self.error_banner = Some(
-                    "Ядро не запустилось. Подробности в настройках, в журнале sing-box.".into(),
-                );
-            }
             if self.log_lines.len() > 1000 {
                 self.log_lines.remove(0);
             }
@@ -258,13 +253,7 @@ impl VpnApp {
             let tx = self.log_tx.clone();
 
             match self.runner.start(&cfg, mode, port, tx) {
-                Ok(actual_port) => {
-                    self.error_banner = None;
-                    if actual_port != port {
-                        let _ = self.log_tx.send(format!(
-                            "[INFO] Порт {port} занят. На время подключения выбран {actual_port}."
-                        ));
-                    }
+                Ok(_) => {
                     self.traffic.active = Some(self.settings.core_config.traffic.clone());
                     self.status_text = format!("Подключено: {node_name}");
                 }
@@ -470,13 +459,6 @@ impl VpnApp {
                 }
             }
             if running {
-                if let Some(port) = self
-                    .runner
-                    .active_port()
-                    .filter(|p| *p != self.settings.port)
-                {
-                    ui.colored_label(c.warning, format!("Временный порт Mixed — {port}"));
-                }
                 ui.label(
                     RichText::new("Изменения вступят в силу при следующем подключении.")
                         .size(13.)
