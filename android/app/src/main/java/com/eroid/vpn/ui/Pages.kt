@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.AltRoute
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -201,6 +202,7 @@ fun SettingsPanel(settings: AppSettings, hwid: String, save: (AppSettings) -> Un
                 Action("Бот @ruvpn",click = bot)
             }
         }
+        LinkRow(Icons.AutoMirrored.Outlined.AltRoute,"Что идёт через VPN",settings.core.traffic.summary) { navigate(Page.Traffic) }
         LinkRow(Icons.Outlined.VerifiedUser,"Маршрутизация и защита","Параметры ядра") { navigate(Page.Protection) }
         LinkRow(Icons.AutoMirrored.Outlined.ReceiptLong,"Журнал","События sing-box") { navigate(Page.Logs) }
     }
@@ -220,10 +222,14 @@ fun Protection(core: CoreConfig, save: (CoreConfig) -> Unit) {
         Heading("Маршрутизация и защита")
         Panel {
             Text("Правила маршрутизации",fontWeight = FontWeight.Bold)
-            Toggle("Сайты РФ напрямую (GeoSite RU)",core.enableGeoSiteRu) {save(core.copy(enableGeoSiteRu = it))}
-            Toggle("IP-адреса РФ напрямую (GeoIP RU)",core.enableGeoIpRu) {save(core.copy(enableGeoIpRu = it))}
-            Toggle("Блокировка рекламы",core.enableAdBlock) {save(core.copy(enableAdBlock = it))}
-            Toggle("Блокировка QUIC (HTTP/3)",core.blockQuic) {save(core.copy(blockQuic = it))}
+            if (core.traffic.mode != TrafficMode.ALL) {
+                Text("Исключения действуют только в режиме «Весь трафик».", color = LocalThemeColors.current.secondaryText)
+            } else {
+                Toggle("Сайты РФ напрямую (GeoSite RU)",core.enableGeoSiteRu) {save(core.copy(enableGeoSiteRu = it))}
+                Toggle("IP-адреса РФ напрямую (GeoIP RU)",core.enableGeoIpRu) {save(core.copy(enableGeoIpRu = it))}
+                Toggle("Блокировка рекламы",core.enableAdBlock) {save(core.copy(enableAdBlock = it))}
+            }
+            if (core.traffic.mode != TrafficMode.SITES) Toggle("Блокировка QUIC (HTTP/3)",core.blockQuic) {save(core.copy(blockQuic = it))}
             Text("Изменения применятся при следующем подключении.", fontSize = 13.sp,color = LocalThemeColors.current.secondaryText)
         }
         Panel {

@@ -15,6 +15,8 @@ import com.eroid.vpn.R
 import com.eroid.vpn.core.BoxRunner
 import com.eroid.vpn.core.ConfigGenerator
 import com.eroid.vpn.model.CoreConfig
+import com.eroid.vpn.model.TrafficMode
+import com.eroid.vpn.model.Traffic
 import com.eroid.vpn.model.Node
 import com.eroid.vpn.model.VpnStatus
 import io.nekohasekai.libbox.*
@@ -49,6 +51,9 @@ class EroidVpnService : VpnService(), PlatformInterface {
 
         private val _currentNode = MutableStateFlow<Node?>(null)
         val currentNode: StateFlow<Node?> = _currentNode.asStateFlow()
+
+        private val _activeTraffic = MutableStateFlow<Traffic?>(null)
+        val activeTraffic: StateFlow<Traffic?> = _activeTraffic.asStateFlow()
 
         private val _logs = MutableSharedFlow<String>(replay = 100, extraBufferCapacity = 200)
         val logs: SharedFlow<String> = _logs.asSharedFlow()
@@ -85,6 +90,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
     private fun startVpn(node: Node, core: CoreConfig) {
         _status.value = VpnStatus.CONNECTING
         _currentNode.value = node
+        _activeTraffic.value = core.traffic
         try {
             (application as EroidApplication).createNotificationChannel()
             val notification = createNotification("Подключение к ${node.name}…")
@@ -265,6 +271,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
                 closeTun()
                 runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                 _currentNode.value = null
+                _activeTraffic.value = null
                 if (!destroyed) stopSelfResult(lastStartId)
                 _status.value = if (failed) VpnStatus.ERROR else VpnStatus.DISCONNECTED
                 scope.cancel()
@@ -357,9 +364,24 @@ class EroidVpnService : VpnService(), PlatformInterface {
             }
         } catch (_: Exception) {}
 
-        try {
+        val traffic = checkNotNull(_activeTraffic.value) { "VPN остановлен" }
+        if (traffic.mode == TrafficMode.APPS) {
+            // An empty Android allowlist captures every app. Never establish it.
+            var added = 0
+            for (id in traffic.apps.distinct()) {
+                if (id == packageName) continue
+                try {
+                    builder.addAllowedApplication(id)
+                    added++
+                } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+                    log("Выбранное приложение больше не установлено")
+                }
+            }
+            check(added > 0) { "Выберите установленное приложение для VPN" }
+            log("[EROID] Приложений в VPN — $added")
+        } else {
             builder.addDisallowedApplication(packageName)
-        } catch (_: Exception) {}
+        }
 
         val pfd = builder.establish() ?: throw IllegalStateException("Не удалось создать VPN интерфейс")
         closeTun()

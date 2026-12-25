@@ -4,13 +4,14 @@ use std::thread;
 
 use eframe::egui::{self, Color32, Frame, Layout, Margin, RichText, Stroke, Vec2};
 mod subscriptions;
+mod traffic;
 mod widgets;
 use crate::generator::generate_singbox_config;
 use crate::parser::{fetch_and_parse_subscription, SubscriptionResult};
 use crate::pinger::test_all_nodes;
 use crate::runner::{is_admin, restart_as_admin, SingBoxRunner};
 use crate::theme::{get_theme_colors, ThemeColors};
-use crate::types::{AppSettings, AppTheme, RunMode};
+use crate::types::{AppSettings, AppTheme, RunMode, TrafficMode};
 use widgets::*;
 
 #[derive(PartialEq, Eq, Clone, Copy, Hash)]
@@ -18,6 +19,7 @@ enum ViewScreen {
     Main,
     Servers,
     Protection,
+    Traffic,
     Settings,
     Subscription,
 }
@@ -34,6 +36,7 @@ pub struct VpnApp {
     ping_rx: Receiver<(usize, Option<i64>)>,
 
     subs: subscriptions::Manager,
+    traffic: traffic::Editor,
     current_screen: ViewScreen,
     search_query: String,
     pings_left: usize,
@@ -71,6 +74,9 @@ impl VpnApp {
         };
 
         settings.prepare_subscriptions();
+        if settings.core_config.traffic.mode != TrafficMode::All {
+            settings.mode = RunMode::Tun;
+        }
         // Apply theme to Context
         apply_theme_to_ctx(&cc.egui_ctx, settings.theme);
 
@@ -86,6 +92,7 @@ impl VpnApp {
             log_rx,
             ping_rx,
             subs: subscriptions::Manager::default(),
+            traffic: traffic::Editor::default(),
             current_screen: ViewScreen::Main,
             search_query: String::new(),
             pings_left: 0,
@@ -219,6 +226,10 @@ impl VpnApp {
             self.status_text = "Отключено".to_string();
             let _ = self.log_tx.send("[INFO] VPN отключен".to_string());
         } else {
+            if self.settings.core_config.traffic.empty() {
+                self.open_traffic();
+                return;
+            }
             if self.settings.nodes.is_empty() {
                 self.current_screen = ViewScreen::Subscription;
                 return;
@@ -243,6 +254,7 @@ impl VpnApp {
 
             match self.runner.start(&cfg, mode, port, tx) {
                 Ok(_) => {
+                    self.traffic.active = Some(self.settings.core_config.traffic.clone());
                     self.status_text = format!("Подключено: {node_name}");
                 }
                 Err(e) => {
@@ -384,7 +396,7 @@ impl VpnApp {
                         RunMode::Tun,
                         "VPN (TUN)",
                         Icon::Windows,
-                        "Туннель для всех приложений",
+                        "Туннель для выбранного трафика",
                     ),
                     (
                         1,
@@ -400,6 +412,12 @@ impl VpnApp {
                         .clicked()
                         && !active
                     {
+                        if mode == RunMode::Proxy
+                            && self.settings.core_config.traffic.mode != TrafficMode::All
+                        {
+                            self.open_traffic();
+                            return;
+                        }
                         self.settings.mode = mode;
                         self.save_settings();
                     }
@@ -449,6 +467,17 @@ impl VpnApp {
             }
         });
         ui.add_space(6.);
+        let traffic = &self.settings.core_config.traffic;
+        let detail = match &self.traffic.active {
+            Some(active) if running && traffic != active => {
+                format!("Сейчас — {} · Переподключитесь", active.summary())
+            }
+            _ if traffic.empty() => "Список пуст · Нажмите для выбора".into(),
+            _ => traffic.summary(),
+        };
+        if row(ui, c, Icon::Sliders, "Что идёт через VPN", &detail).clicked() {
+            self.open_traffic();
+        }
         if row(
             ui,
             c,
@@ -603,6 +632,10 @@ impl VpnApp {
         panel(c, 18.).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(title("Правила маршрутизации", 16.));
+            if core.traffic.mode != TrafficMode::All {
+                ui.label("Исключения действуют только в режиме «Весь трафик».");
+                return;
+            }
             changed |= ui
                 .checkbox(
                     &mut core.enable_geosite_ru,
@@ -667,7 +700,11 @@ impl VpnApp {
                 changed |= ui
                     .checkbox(&mut core.strict_route, "Strict Route")
                     .changed();
-                changed |= ui.checkbox(&mut core.auto_route, "Auto Route").changed();
+                if core.traffic.mode == TrafficMode::All {
+                    changed |= ui.checkbox(&mut core.auto_route, "Auto Route").changed();
+                } else {
+                    ui.label("Auto Route включён для выборочного VPN");
+                }
             });
         });
         if changed {
@@ -888,6 +925,7 @@ impl VpnApp {
                                     ViewScreen::Servers => {
                                         self.render_servers_screen(ui, &c, running)
                                     }
+                                    ViewScreen::Traffic => self.render_traffic(ui, &c, running),
                                     ViewScreen::Protection => self.render_protection_screen(ui, &c),
                                     ViewScreen::Settings => self.render_settings_screen(ui, &c),
                                     ViewScreen::Subscription => self.render_subscription(ui, &c),

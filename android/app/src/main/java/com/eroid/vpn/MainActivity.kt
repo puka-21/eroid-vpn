@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity() {
     private fun Client() {
         var settings by remember { mutableStateOf(prefs.loadSettings()) }
         val status by EroidVpnService.status.collectAsState()
+        val activeTraffic by EroidVpnService.activeTraffic.collectAsState()
         val active by EroidVpnService.currentNode.collectAsState()
         val scope = rememberCoroutineScope()
         val logs = remember { mutableStateListOf<String>() }
@@ -169,12 +170,17 @@ class MainActivity : ComponentActivity() {
                 when (page) {
                     Page.Home -> Dashboard(
                         status, active, selected, nodes.size, pinging,
+                        settings.core.traffic, activeTraffic,
                         navigate = { if (it == Page.Servers) servers() else page = it },
                         ping = ::ping,
                         toggle = {
                             when {
                                 status == VpnStatus.CONNECTED || status == VpnStatus.CONNECTING -> disconnect()
                                 status == VpnStatus.DISCONNECTING -> Unit
+                                settings.core.traffic.empty -> {
+                                    toast("Сначала выберите приложения или добавьте сайты")
+                                    page = Page.Traffic
+                                }
                                 selected != null -> connect(selected, settings.core)
                                 else -> page = Page.Subscriptions
                             }
@@ -220,6 +226,9 @@ class MainActivity : ComponentActivity() {
                                 .onFailure { toast("Не удалось открыть браузер") }
                         }
                     )
+                    Page.Traffic -> TrafficPanel(settings.core.traffic, activeTraffic) {
+                        save(settings.copy(core = settings.core.copy(traffic = it)))
+                    }
                     Page.Protection -> Protection(settings.core) { save(settings.copy(core = it)) }
                     Page.Logs -> LogPanel(logs, { logs.clear() }, { copy("Журнал", logs.joinToString("\n")) })
                 }

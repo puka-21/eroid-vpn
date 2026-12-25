@@ -11,12 +11,14 @@ class ConfigGenerator {
     private val gson = GsonBuilder().setPrettyPrinting().create()
 
     fun generateJson(node: Node, core: CoreConfig, rulesDir: File? = null): String {
+        val traffic = core.traffic
+        require(!traffic.empty) { "Список для VPN пуст" }
         val root = JsonObject()
 
         val geoipFile = rulesDir?.let { File(it, "geoip-ru.srs") }
         val geositeFile = rulesDir?.let { File(it, "geosite-category-ru.srs") }
-        val hasGeoip = core.enableGeoIpRu && geoipFile?.exists() == true
-        val hasGeosite = core.enableGeoSiteRu && geositeFile?.exists() == true
+        val hasGeoip = traffic.mode == TrafficMode.ALL && core.enableGeoIpRu && geoipFile?.exists() == true
+        val hasGeosite = traffic.mode == TrafficMode.ALL && core.enableGeoSiteRu && geositeFile?.exists() == true
 
         // 1. Log
         val log = JsonObject().apply {
@@ -44,80 +46,21 @@ class ConfigGenerator {
             }
             add("servers", servers)
 
-            val dnsRules = JsonArray()
-
-            // 2ip.ru -> dns-remote (so user sees their proxy IP on 2ip.ru)
-            dnsRules.add(JsonObject().apply {
-                val domains = JsonArray().apply { add("2ip.ru") }
-                add("domain_suffix", domains)
-                addProperty("server", "dns-remote")
-            })
-
-            // Push notifications -> dns-direct
-            dnsRules.add(JsonObject().apply {
-                val domains = JsonArray().apply {
-                    add("mtalk.google.com")
-                    add("push.apple.com")
-                    add("api.push.apple.com")
+            when (traffic.mode) {
+                TrafficMode.ALL -> defaultDns(node, core, hasGeosite)
+                // The Android VPN only captures the allowed apps in this mode.
+                TrafficMode.APPS -> addProperty("final", "dns-remote")
+                TrafficMode.SITES -> {
+                    addProperty("reverse_mapping", true)
+                    add("rules", JsonArray().apply {
+                        add(JsonObject().apply {
+                            add("domain_suffix", gson.toJsonTree(traffic.sites))
+                            addProperty("server", "dns-remote")
+                        })
+                    })
+                    addProperty("final", "dns-direct")
                 }
-                add("domain_suffix", domains)
-                addProperty("server", "dns-direct")
-            })
-
-            // Rule 0: VPN server address → dns-direct to break the chicken-and-egg loop.
-            // Only needed if address is a hostname (not an IP — IPs don't need DNS resolution).
-            val isIpAddress = node.address.matches(Regex("^\\d{1,3}(\\.\\d{1,3}){3}$"))
-            if (node.address.isNotBlank() && !isIpAddress) {
-                dnsRules.add(JsonObject().apply {
-                    val domains = JsonArray().apply {
-                        // Always add the exact server address
-                        add(node.address)
-                        // Also add its parent domain (e.g. rutrust.org for se.rutrust.org)
-                        val parts = node.address.split(".")
-                        if (parts.size >= 2) {
-                            add(parts.takeLast(2).joinToString("."))
-                        }
-                    }
-                    add("domain", domains)
-                    addProperty("server", "dns-direct")
-                })
             }
-
-            if (hasGeosite) {
-                dnsRules.add(JsonObject().apply {
-                    addProperty("rule_set", "geosite-ru")
-                    addProperty("server", "dns-direct")
-                })
-            }
-
-            if (core.enableGeoSiteRu) {
-                dnsRules.add(JsonObject().apply {
-                    val domains = JsonArray().apply {
-                        listOf(
-                            ".ru", ".su", ".xn--p1ai", "vk.com", "vk.ru", "mail.ru",
-                            "yandex.ru", "ya.ru", "yandex.net", "yastatic.net", "yandex.com",
-                            "tbank.ru", "tinkoff.ru", "t-static.ru", "cdn-tinkoff.ru",
-                            "sberbank.ru", "sber.ru", "vtb.ru", "alfabank.ru", "alfa-bank.ru",
-                            "gosuslugi.ru", "nalog.gov.ru", "mos.ru", "avito.ru", "avito.st",
-                            "ozon.ru", "ozonusercontent.com", "wildberries.ru", "wb.ru",
-                            "wbpay.ru", "wbbasket.ru", "2gis.ru", "2gis.com", "kinopoisk.ru",
-                            "rutube.ru", "rzd.ru"
-                        ).forEach { add(it) }
-                    }
-                    add("domain_suffix", domains)
-                    addProperty("server", "dns-direct")
-                })
-            }
-            if (core.customBypassDomains.isNotEmpty()) {
-                dnsRules.add(JsonObject().apply {
-                    val domains = JsonArray()
-                    core.customBypassDomains.forEach { domains.add(it) }
-                    add("domain_suffix", domains)
-                    addProperty("server", "dns-direct")
-                })
-            }
-            add("rules", dnsRules)
-            addProperty("final", "dns-remote")
             addProperty("strategy", "ipv4_only")
         }
         root.add("dns", dns)
@@ -189,10 +132,10 @@ class ConfigGenerator {
 
             val rules = JsonArray()
 
-            // Sniff with 300ms timeout
+            // Identify HTTP, TLS and QUIC before evaluating domain rules.
             rules.add(JsonObject().apply {
                 addProperty("action", "sniff")
-                addProperty("timeout", "300ms")
+                addProperty("timeout", if (traffic.mode == TrafficMode.SITES) "500ms" else "300ms")
             })
 
             // Hijack DNS
@@ -214,7 +157,7 @@ class ConfigGenerator {
 
             // Block QUIC (HTTP/3 via UDP 443) to force browsers to use TCP/TLS HTTP/2
             // which prevents ISP UDP throttling and ensures maximum speed and instant loading
-            if (core.blockQuic) {
+            if (core.blockQuic && traffic.mode != TrafficMode.SITES) {
                 rules.add(JsonObject().apply {
                     addProperty("action", "reject")
                     addProperty("method", "default")
@@ -228,88 +171,184 @@ class ConfigGenerator {
                 })
             }
 
-            // BitTorrent direct (per provider config)
-            rules.add(JsonObject().apply {
-                addProperty("protocol", "bittorrent")
-                addProperty("outbound", "direct")
-            })
-
-            // 2ip.ru -> proxy (per provider config, so IP check shows VPN)
-            rules.add(JsonObject().apply {
-                val domains = JsonArray().apply { add("2ip.ru") }
-                add("domain_suffix", domains)
-                addProperty("outbound", "proxy")
-            })
-
-            // Push notifications direct (per provider config: mtalk, push.apple)
-            rules.add(JsonObject().apply {
-                val domains = JsonArray().apply {
-                    add("mtalk.google.com")
-                    add("push.apple.com")
-                    add("api.push.apple.com")
+            if (traffic.mode == TrafficMode.ALL) {
+                defaultRoutes(rules, core, hasGeoip, hasGeosite)
+            } else {
+                rules.add(JsonObject().apply {
+                    addProperty("ip_is_private", true)
+                    addProperty("outbound", "direct")
+                })
+                if (traffic.mode == TrafficMode.SITES) {
+                    rules.add(JsonObject().apply {
+                        add("domain_suffix", gson.toJsonTree(traffic.sites))
+                        addProperty("outbound", "proxy")
+                    })
                 }
-                add("domain_suffix", domains)
-                addProperty("outbound", "direct")
-            })
-
-            // Bypass private IPs
-            rules.add(JsonObject().apply {
-                addProperty("ip_is_private", true)
-                addProperty("outbound", "direct")
-            })
-
-            // Direct Russian IPs via offline GeoIP rule-set (e.g. Rostelecom, Yandex, etc.)
-            if (hasGeoip) {
-                rules.add(JsonObject().apply {
-                    addProperty("rule_set", "geoip-ru")
-                    addProperty("outbound", "direct")
-                })
+                add("rules", rules)
+                addProperty("final", if (traffic.mode == TrafficMode.SITES) "direct" else "proxy")
             }
-
-            // Direct Russian sites via offline GeoSite rule-set
-            if (hasGeosite) {
-                rules.add(JsonObject().apply {
-                    addProperty("rule_set", "geosite-ru")
-                    addProperty("outbound", "direct")
-                })
-            }
-
-            // Direct Russian services by domain list fallback
-            if (core.enableGeoSiteRu) {
-                rules.add(JsonObject().apply {
-                    val domains = JsonArray().apply {
-                        listOf(
-                            ".ru", ".su", ".xn--p1ai", "vk.com", "vk.ru", "mail.ru",
-                            "yandex.ru", "ya.ru", "yandex.net", "yastatic.net", "yandex.com",
-                            "tbank.ru", "tinkoff.ru", "t-static.ru", "cdn-tinkoff.ru",
-                            "sberbank.ru", "sber.ru", "vtb.ru", "alfabank.ru", "alfa-bank.ru",
-                            "gosuslugi.ru", "nalog.gov.ru", "mos.ru", "avito.ru", "avito.st",
-                            "ozon.ru", "ozonusercontent.com", "wildberries.ru", "wb.ru",
-                            "wbpay.ru", "wbbasket.ru", "2gis.ru", "2gis.com", "kinopoisk.ru",
-                            "rutube.ru", "rzd.ru"
-                        ).forEach { add(it) }
-                    }
-                    add("domain_suffix", domains)
-                    addProperty("outbound", "direct")
-                })
-            }
-
-            // Custom bypass domains
-            if (core.customBypassDomains.isNotEmpty()) {
-                rules.add(JsonObject().apply {
-                    val domains = JsonArray()
-                    core.customBypassDomains.forEach { domains.add(it) }
-                    add("domain_suffix", domains)
-                    addProperty("outbound", "direct")
-                })
-            }
-
-            add("rules", rules)
-            addProperty("final", "proxy")
         }
         root.add("route", route)
 
         return gson.toJson(root)
+    }
+
+    private fun JsonObject.defaultDns(node: Node, core: CoreConfig, hasGeosite: Boolean) {
+        val dnsRules = JsonArray()
+
+        // 2ip.ru -> dns-remote (so user sees their proxy IP on 2ip.ru)
+        dnsRules.add(JsonObject().apply {
+            val domains = JsonArray().apply { add("2ip.ru") }
+            add("domain_suffix", domains)
+            addProperty("server", "dns-remote")
+        })
+
+        // Push notifications -> dns-direct
+        dnsRules.add(JsonObject().apply {
+            val domains = JsonArray().apply {
+                add("mtalk.google.com")
+                add("push.apple.com")
+                add("api.push.apple.com")
+            }
+            add("domain_suffix", domains)
+            addProperty("server", "dns-direct")
+        })
+
+        // Rule 0: VPN server address → dns-direct to break the chicken-and-egg loop.
+        // Only needed if address is a hostname (not an IP — IPs don't need DNS resolution).
+        val isIpAddress = node.address.matches(Regex("^\\d{1,3}(\\.\\d{1,3}){3}$"))
+        if (node.address.isNotBlank() && !isIpAddress) {
+            dnsRules.add(JsonObject().apply {
+                val domains = JsonArray().apply {
+                    // Always add the exact server address
+                    add(node.address)
+                    // Also add its parent domain (e.g. rutrust.org for se.rutrust.org)
+                    val parts = node.address.split(".")
+                    if (parts.size >= 2) {
+                        add(parts.takeLast(2).joinToString("."))
+                    }
+                }
+                add("domain", domains)
+                addProperty("server", "dns-direct")
+            })
+        }
+
+        if (hasGeosite) {
+            dnsRules.add(JsonObject().apply {
+                addProperty("rule_set", "geosite-ru")
+                addProperty("server", "dns-direct")
+            })
+        }
+
+        if (core.enableGeoSiteRu) {
+            dnsRules.add(JsonObject().apply {
+                val domains = JsonArray().apply {
+                    listOf(
+                        ".ru", ".su", ".xn--p1ai", "vk.com", "vk.ru", "mail.ru",
+                        "yandex.ru", "ya.ru", "yandex.net", "yastatic.net", "yandex.com",
+                        "tbank.ru", "tinkoff.ru", "t-static.ru", "cdn-tinkoff.ru",
+                        "sberbank.ru", "sber.ru", "vtb.ru", "alfabank.ru", "alfa-bank.ru",
+                        "gosuslugi.ru", "nalog.gov.ru", "mos.ru", "avito.ru", "avito.st",
+                        "ozon.ru", "ozonusercontent.com", "wildberries.ru", "wb.ru",
+                        "wbpay.ru", "wbbasket.ru", "2gis.ru", "2gis.com", "kinopoisk.ru",
+                        "rutube.ru", "rzd.ru"
+                    ).forEach { add(it) }
+                }
+                add("domain_suffix", domains)
+                addProperty("server", "dns-direct")
+            })
+        }
+        if (core.customBypassDomains.isNotEmpty()) {
+            dnsRules.add(JsonObject().apply {
+                val domains = JsonArray()
+                core.customBypassDomains.forEach { domains.add(it) }
+                add("domain_suffix", domains)
+                addProperty("server", "dns-direct")
+            })
+        }
+        add("rules", dnsRules)
+        addProperty("final", "dns-remote")
+    }
+
+    private fun JsonObject.defaultRoutes(rules: JsonArray, core: CoreConfig, hasGeoip: Boolean, hasGeosite: Boolean) {
+        // BitTorrent direct (per provider config)
+        rules.add(JsonObject().apply {
+            addProperty("protocol", "bittorrent")
+            addProperty("outbound", "direct")
+        })
+
+        // 2ip.ru -> proxy (per provider config, so IP check shows VPN)
+        rules.add(JsonObject().apply {
+            val domains = JsonArray().apply { add("2ip.ru") }
+            add("domain_suffix", domains)
+            addProperty("outbound", "proxy")
+        })
+
+        // Push notifications direct (per provider config: mtalk, push.apple)
+        rules.add(JsonObject().apply {
+            val domains = JsonArray().apply {
+                add("mtalk.google.com")
+                add("push.apple.com")
+                add("api.push.apple.com")
+            }
+            add("domain_suffix", domains)
+            addProperty("outbound", "direct")
+        })
+
+        // Bypass private IPs
+        rules.add(JsonObject().apply {
+            addProperty("ip_is_private", true)
+            addProperty("outbound", "direct")
+        })
+
+        // Direct Russian IPs via offline GeoIP rule-set (e.g. Rostelecom, Yandex, etc.)
+        if (hasGeoip) {
+            rules.add(JsonObject().apply {
+                addProperty("rule_set", "geoip-ru")
+                addProperty("outbound", "direct")
+            })
+        }
+
+        // Direct Russian sites via offline GeoSite rule-set
+        if (hasGeosite) {
+            rules.add(JsonObject().apply {
+                addProperty("rule_set", "geosite-ru")
+                addProperty("outbound", "direct")
+            })
+        }
+
+        // Direct Russian services by domain list fallback
+        if (core.enableGeoSiteRu) {
+            rules.add(JsonObject().apply {
+                val domains = JsonArray().apply {
+                    listOf(
+                        ".ru", ".su", ".xn--p1ai", "vk.com", "vk.ru", "mail.ru",
+                        "yandex.ru", "ya.ru", "yandex.net", "yastatic.net", "yandex.com",
+                        "tbank.ru", "tinkoff.ru", "t-static.ru", "cdn-tinkoff.ru",
+                        "sberbank.ru", "sber.ru", "vtb.ru", "alfabank.ru", "alfa-bank.ru",
+                        "gosuslugi.ru", "nalog.gov.ru", "mos.ru", "avito.ru", "avito.st",
+                        "ozon.ru", "ozonusercontent.com", "wildberries.ru", "wb.ru",
+                        "wbpay.ru", "wbbasket.ru", "2gis.ru", "2gis.com", "kinopoisk.ru",
+                        "rutube.ru", "rzd.ru"
+                    ).forEach { add(it) }
+                }
+                add("domain_suffix", domains)
+                addProperty("outbound", "direct")
+            })
+        }
+
+        // Custom bypass domains
+        if (core.customBypassDomains.isNotEmpty()) {
+            rules.add(JsonObject().apply {
+                val domains = JsonArray()
+                core.customBypassDomains.forEach { domains.add(it) }
+                add("domain_suffix", domains)
+                addProperty("outbound", "direct")
+            })
+        }
+
+        add("rules", rules)
+        addProperty("final", "proxy")
     }
 
     private fun buildNodeOutbound(node: Node, core: CoreConfig): JsonObject {

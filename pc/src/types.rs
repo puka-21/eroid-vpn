@@ -38,8 +38,43 @@ impl Default for AppTheme {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TrafficMode {
+    #[default]
+    All,
+    Apps,
+    Sites,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Traffic {
+    pub mode: TrafficMode,
+    pub apps: Vec<String>,
+    pub sites: Vec<String>,
+}
+
+impl Traffic {
+    pub fn summary(&self) -> String {
+        match self.mode {
+            TrafficMode::All => "Весь трафик".into(),
+            TrafficMode::Apps => format!("Только приложения · {}", self.apps.len()),
+            TrafficMode::Sites => format!("Только сайты · {}", self.sites.len()),
+        }
+    }
+    pub fn empty(&self) -> bool {
+        match self.mode {
+            TrafficMode::All => false,
+            TrafficMode::Apps => self.apps.is_empty(),
+            TrafficMode::Sites => self.sites.is_empty(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CoreConfig {
+    #[serde(default)]
+    pub traffic: Traffic,
     pub log_level: String,
     pub stack: String,
     pub mtu: u32,
@@ -55,6 +90,7 @@ pub struct CoreConfig {
 impl Default for CoreConfig {
     fn default() -> Self {
         Self {
+            traffic: Traffic::default(),
             log_level: "info".to_string(),
             stack: "mixed".to_string(),
             mtu: 9000,

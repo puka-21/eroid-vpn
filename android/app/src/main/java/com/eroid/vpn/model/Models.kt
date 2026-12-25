@@ -61,7 +61,30 @@ enum class AppTheme(val displayName: String) {
     TOKYO("Tokyo Night")
 }
 
+enum class TrafficMode(val title: String) {
+    ALL("Весь трафик"), APPS("Приложения"), SITES("Сайты")
+}
+
+data class Traffic(
+    val mode: TrafficMode = TrafficMode.ALL,
+    val apps: List<String> = emptyList(),
+    val sites: List<String> = emptyList()
+) : Serializable {
+    val summary: String get() = when (mode) {
+        TrafficMode.ALL -> mode.title
+        TrafficMode.APPS -> "Только приложения · ${apps.size}"
+        TrafficMode.SITES -> "Только сайты · ${sites.size}"
+    }
+
+    val empty: Boolean get() = when (mode) {
+        TrafficMode.ALL -> false
+        TrafficMode.APPS -> apps.isEmpty()
+        TrafficMode.SITES -> sites.isEmpty()
+    }
+}
+
 data class CoreConfig(
+    val traffic: Traffic = Traffic(),
     var stack: String = "gvisor",
     var utlsFingerprint: String = "chrome",
     var mtu: Int = 1420,

@@ -33,7 +33,7 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("EROID VPN")
-            .with_inner_size(Vec2::new(760.0, 710.0))
+            .with_inner_size(Vec2::new(760.0, 766.0))
             .with_min_inner_size(Vec2::new(400.0, 520.0)),
         ..Default::default()
     };

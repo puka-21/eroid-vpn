@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.AltRoute
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -28,7 +29,7 @@ import com.eroid.vpn.R
 import com.eroid.vpn.model.*
 import com.eroid.vpn.ui.theme.LocalThemeColors
 
-enum class Page { Home, Servers, Subscriptions, Settings, Protection, Logs }
+enum class Page { Home, Servers, Subscriptions, Settings, Protection, Traffic, Logs }
 
 @Composable
 fun Shell(page: Page, navigate: (Page) -> Unit, content: @Composable () -> Unit) {
@@ -132,6 +133,7 @@ val Node.protocol: String get() = when (type) {
 
 @Composable
 fun Dashboard(status: VpnStatus, active: Node?, selected: Node?, count: Int, pinging: Boolean,
+    traffic: Traffic, activeTraffic: Traffic?,
     navigate: (Page) -> Unit, ping: () -> Unit, toggle: () -> Unit) {
     val c = LocalThemeColors.current
     val online = status == VpnStatus.CONNECTED
@@ -211,6 +213,12 @@ fun Dashboard(status: VpnStatus, active: Node?, selected: Node?, count: Int, pin
             }
         }
         Spacer(Modifier.height(1.dp))
+        val detail = when {
+            activeTraffic != null && activeTraffic != traffic -> "Сейчас — ${activeTraffic.summary}. Для смены переподключитесь."
+            traffic.empty -> "Список пуст · Нажмите для выбора"
+            else -> traffic.summary
+        }
+        LinkRow(Icons.AutoMirrored.Outlined.AltRoute, "Что идёт через VPN", detail) { navigate(Page.Traffic) }
         LinkRow(Icons.Outlined.VerifiedUser, "Маршрутизация и защита", "Исключения и параметры ядра") { navigate(Page.Protection) }
     }
 }
