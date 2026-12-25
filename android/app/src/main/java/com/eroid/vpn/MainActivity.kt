@@ -82,6 +82,8 @@ class MainActivity : ComponentActivity() {
     private fun Client() {
         var settings by remember { mutableStateOf(prefs.loadSettings()) }
         val status by EroidVpnService.status.collectAsState()
+        val webPort by EroidVpnService.webPort.collectAsState()
+        var openHost by remember { mutableStateOf<String?>(null) }
         val activeTraffic by EroidVpnService.activeTraffic.collectAsState()
         val active by EroidVpnService.currentNode.collectAsState()
         val scope = rememberCoroutineScope()
@@ -164,9 +166,18 @@ class MainActivity : ComponentActivity() {
                 logs.add(it)
             }
         }
+        LaunchedEffect(status, openHost) {
+            if (status == VpnStatus.ERROR || status == VpnStatus.DISCONNECTING) openHost = null
+        }
         BackHandler(page != Page.Home) { page = Page.Home }
         EroidVpnTheme(settings.theme) {
-            Shell(page, { page = it }) {
+            val browser = openHost
+            val port = webPort
+            if (browser != null && port != null && status == VpnStatus.CONNECTED) {
+                SiteWindow(browser, port) { openHost = null }
+                return@EroidVpnTheme
+            }
+            Shell(page, { openHost = null; page = it }) {
                 when (page) {
                     Page.Home -> Dashboard(
                         status, active, selected, nodes.size, pinging,
@@ -226,7 +237,18 @@ class MainActivity : ComponentActivity() {
                                 .onFailure { toast("Не удалось открыть браузер") }
                         }
                     )
-                    Page.Traffic -> TrafficPanel(settings.core.traffic, activeTraffic) {
+                    Page.Traffic -> TrafficPanel(settings.core.traffic, activeTraffic, openSite = { host ->
+                        when {
+                            status == VpnStatus.CONNECTED && webPort != null -> openHost = host
+                            status == VpnStatus.CONNECTED -> toast("Переподключите VPN в режиме «Сайты»")
+                            status == VpnStatus.CONNECTING || status == VpnStatus.DISCONNECTING -> toast("Подождите завершения переключения VPN")
+                            selected == null -> page = Page.Subscriptions
+                            else -> {
+                                openHost = host
+                                connect(selected, settings.core)
+                            }
+                        }
+                    }) {
                         save(settings.copy(core = settings.core.copy(traffic = it)))
                     }
                     Page.Protection -> Protection(settings.core) { save(settings.copy(core = it)) }

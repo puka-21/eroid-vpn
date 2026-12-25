@@ -10,10 +10,10 @@ import org.junit.Test
 class TrafficTest {
     private val gson = Gson()
 
-    private fun config(traffic: Traffic): JsonObject {
+    private fun config(traffic: Traffic, webPort: Int? = null): JsonObject {
         val node = Node("Test", "127.0.0.1", 9, NodeType.VLESS, "",
             vless = VlessConfig("00000000-0000-4000-8000-000000000001"))
-        return gson.fromJson(ConfigGenerator().generateJson(node, CoreConfig(traffic = traffic)), JsonObject::class.java)
+        return gson.fromJson(ConfigGenerator().generateJson(node, CoreConfig(traffic = traffic), webPort = webPort), JsonObject::class.java)
     }
 
     @Test fun oldSettingsAndSavedChoices() {
@@ -46,6 +46,17 @@ class TrafficTest {
         assertEquals("proxy", cfg.getAsJsonObject("route")["final"].asString)
         assertEquals("dns-remote", cfg.getAsJsonObject("dns")["final"].asString)
         assertFalse(cfg.toString().contains("domain_suffix"))
+    }
+
+    @Test fun allBrowserRequestsUseProxyRegardlessOfHost() {
+        val cfg = config(Traffic(TrafficMode.SITES, sites = listOf("example.org")), 34567)
+        val route = cfg.getAsJsonObject("route")
+        val first = route.getAsJsonArray("rules").first().asJsonObject
+        assertEquals("web-in", first["inbound"].asString)
+        assertEquals("proxy", first["outbound"].asString)
+        assertEquals("direct", route["final"].asString)
+        assertEquals(34567, cfg.getAsJsonArray("inbounds")[1].asJsonObject["listen_port"].asInt)
+        assertFalse(config(Traffic(), 34567).toString().contains("web-in"))
     }
 
     @Test fun noEmptySelection() {
