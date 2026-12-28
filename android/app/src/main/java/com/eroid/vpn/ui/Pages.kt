@@ -29,7 +29,7 @@ private fun SubscriptionProfile.label(index: Int) =
     "${index+1} · ${Uri.parse(url).host ?: "Локальный профиль"}"
 
 @Composable
-private fun Action(label: String, enabled: Boolean = true, color: Color = LocalThemeColors.current.primary, click: () -> Unit) {
+internal fun Action(label: String, enabled: Boolean = true, color: Color = LocalThemeColors.current.primary, click: () -> Unit) {
     val c = LocalThemeColors.current
     OutlinedButton(click, enabled = enabled, shape = RoundedCornerShape(9.dp),
         border = BorderStroke(1.dp,c.border), contentPadding = PaddingValues(horizontal = 12.dp,vertical = 7.dp),
@@ -81,6 +81,9 @@ fun Subscriptions(profiles: List<SubscriptionProfile>, errors: Map<String,String
             Panel {
                 Text("Добавить подписки", fontWeight = FontWeight.Bold)
                 Text("Вставьте ссылки на подписки или серверы, каждую с новой строки.",color = c.secondaryText,fontSize = 14.sp)
+                QrActions { link ->
+                    input = (input.lines() + link).map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")
+                }
                 OutlinedTextField(input, {input = it}, Modifier.fillMaxWidth(), minLines = 3, maxLines = 6,
                     placeholder = { Text("https://…\nhttps://…") }, isError = invalid, shape = RoundedCornerShape(10.dp))
                 if (invalid) Text("Проверьте ссылки. Поддерживаются HTTP(S), VLESS, Trojan и WireGuard.",color = c.pingBad,fontSize = 13.sp)
@@ -181,6 +184,7 @@ private fun PageColumn(content: @Composable ColumnScope.() -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsPanel(settings: AppSettings, hwid: String, save: (AppSettings) -> Unit, navigate: (Page) -> Unit,
+    busy: Boolean, restore: (com.eroid.vpn.core.SettingsTransfer) -> Unit,
     copy: (String) -> Unit, paste: () -> Unit, bot: () -> Unit) {
     val c = LocalThemeColors.current
     PageColumn {
@@ -190,6 +194,7 @@ fun SettingsPanel(settings: AppSettings, hwid: String, save: (AppSettings) -> Un
             Text("Тема оформления",fontWeight = FontWeight.Bold)
             Choice(settings.theme.displayName,AppTheme.entries.map { it.displayName }) { save(settings.copy(theme = AppTheme.entries[it])) }
         }
+        Convenience(settings, busy, restore)
         Panel {
             Text("Идентификатор устройства",fontWeight = FontWeight.Bold)
             OutlinedTextField(settings.customHwid, {save(settings.copy(customHwid = it.trim()))},

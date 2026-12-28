@@ -123,6 +123,10 @@ pub struct Subscription {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
+    #[serde(default = "tray_default")]
+    pub minimize_to_tray: bool,
+    #[serde(default)]
+    pub hotkeys: bool,
     #[serde(default)]
     pub sub_url: String,
     #[serde(default)]
@@ -137,9 +141,15 @@ pub struct AppSettings {
     pub nodes: Vec<Node>,
 }
 
+fn tray_default() -> bool {
+    true
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            minimize_to_tray: true,
+            hotkeys: false,
             sub_url: String::new(),
             subscriptions: Vec::new(),
             mode: RunMode::Tun,

@@ -1,0 +1,340 @@
+use super::*;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use std::{
+    cell::Cell,
+    ptr::{null, null_mut},
+    rc::Rc,
+};
+use windows_sys::Win32::{
+    Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
+    UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+};
+
+const TRAY: u32 = WM_APP + 130;
+const HIDE_ON_START: u32 = TRAY + 1;
+const TRAY_TIMER: usize = 0x4553;
+const TOGGLE: i32 = 0x4551;
+const SHOW: i32 = 0x4552;
+const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const NAME: &str = "EROID VPN";
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(Some(0)).collect()
+}
+
+fn autostart(enabled: bool) -> Result<(), String> {
+    let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+    let (key, _) = hkcu.create_subkey(KEY).map_err(|e| e.to_string())?;
+    if enabled {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        key.set_value(NAME, &format!("\"{}\" --tray", exe.display()))
+            .map_err(|e| e.to_string())
+    } else {
+        match key.delete_value(NAME) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+struct State {
+    ctx: egui::Context,
+    tray: Cell<bool>,
+    minimize: Cell<bool>,
+    running: Cell<bool>,
+    pending: Cell<bool>,
+    taskbar: u32,
+}
+
+fn notify(hwnd: HWND, operation: u32, running: bool) -> bool {
+    unsafe {
+        let mut data: NOTIFYICONDATAW = std::mem::zeroed();
+        data.cbSize = std::mem::size_of_val(&data) as u32;
+        data.hWnd = hwnd;
+        data.uID = 1;
+        data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+        data.uCallbackMessage = TRAY;
+        let tip = wide(if running {
+            "EROID VPN · Подключено"
+        } else {
+            "EROID VPN · Отключено"
+        });
+        data.szTip[..tip.len()].copy_from_slice(&tip);
+        let mut pixels = [0u8; 32 * 32 * 4];
+        for y in 0..32i32 {
+            for x in 0..32i32 {
+                let i = ((31 - y) * 32 + x) as usize * 4;
+                if (x - 16).pow(2) + (y - 16).pow(2) > 240 {
+                    continue;
+                }
+                let bar = (6..=25).contains(&(x + (y % 7) / 2))
+                    && (6..=24).contains(&y)
+                    && (y - 6) % 7 < 4;
+                let color = if !bar {
+                    [32, 23, 19, 255]
+                } else if running {
+                    [165, 227, 84, 255]
+                } else if (13..17).contains(&y) {
+                    [231, 216, 72, 255]
+                } else {
+                    [251, 249, 248, 255]
+                };
+                pixels[i..i + 4].copy_from_slice(&color);
+            }
+        }
+        if operation != NIM_DELETE {
+            data.hIcon = CreateIcon(
+                null_mut(),
+                32,
+                32,
+                1,
+                32,
+                [0u8; 128].as_ptr(),
+                pixels.as_ptr(),
+            );
+        }
+        let result = Shell_NotifyIconW(operation, &data) != 0;
+        if !data.hIcon.is_null() {
+            DestroyIcon(data.hIcon);
+        }
+        result
+    }
+}
+
+fn set_keys(hwnd: HWND, enabled: bool) -> bool {
+    unsafe {
+        UnregisterHotKey(hwnd, TOGGLE);
+        UnregisterHotKey(hwnd, SHOW);
+        if !enabled {
+            return true;
+        }
+        let mods = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
+        if RegisterHotKey(hwnd, TOGGLE, mods, VK_F9 as u32) == 0 {
+            return false;
+        }
+        if RegisterHotKey(hwnd, SHOW, mods, VK_F10 as u32) == 0 {
+            UnregisterHotKey(hwnd, TOGGLE);
+            return false;
+        }
+        true
+    }
+}
+fn restore(hwnd: HWND) {
+    unsafe {
+        ShowWindow(hwnd, SW_RESTORE);
+        SetForegroundWindow(hwnd);
+    }
+}
+
+unsafe fn menu(hwnd: HWND, running: bool) -> u32 {
+    let popup = CreatePopupMenu();
+    if popup.is_null() {
+        return 0;
+    }
+    AppendMenuW(popup, MF_STRING, 1, wide("Открыть EROID VPN").as_ptr());
+    AppendMenuW(
+        popup,
+        MF_STRING,
+        2,
+        wide(if running {
+            "Отключить"
+        } else {
+            "Подключить"
+        })
+        .as_ptr(),
+    );
+    AppendMenuW(popup, MF_SEPARATOR, 0, null());
+    AppendMenuW(popup, MF_STRING, 3, wide("Выйти").as_ptr());
+    let mut p: POINT = std::mem::zeroed();
+    GetCursorPos(&mut p);
+    SetForegroundWindow(hwnd);
+    let action = TrackPopupMenu(
+        popup,
+        TPM_RETURNCMD | TPM_RIGHTBUTTON,
+        p.x,
+        p.y,
+        0,
+        hwnd,
+        null(),
+    );
+    DestroyMenu(popup);
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+    action as u32
+}
+
+// This subclass and the eframe event loop live on the same UI thread.
+// Each invocation keeps the state alive even if a nested menu destroys the window.
+unsafe extern "system" fn messages(
+    hwnd: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+    id: usize,
+    data: usize,
+) -> LRESULT {
+    let ptr = data as *const State;
+    Rc::increment_strong_count(ptr);
+    let state = Rc::from_raw(ptr);
+    if msg == WM_NCDESTROY {
+        KillTimer(hwnd, TRAY_TIMER);
+        set_keys(hwnd, false);
+        notify(hwnd, NIM_DELETE, false);
+        RemoveWindowSubclass(hwnd, Some(messages), id);
+        drop(Rc::from_raw(ptr));
+    } else if msg == HIDE_ON_START && state.tray.get() {
+        ShowWindow(hwnd, SW_HIDE);
+        return 0;
+    } else if msg == WM_TIMER && w == TRAY_TIMER {
+        if IsWindowVisible(hwnd) == 0 {
+            // A hidden HWND doesn't get automatic redraws. Keep status and
+            // subscription updates flowing even when the window is in the tray.
+            PostMessageW(hwnd, WM_PAINT, 0, 0);
+        }
+        return 0;
+    } else if msg == WM_CLOSE && IsWindowVisible(hwnd) == 0 {
+        PostMessageW(hwnd, WM_PAINT, 0, 0);
+    } else if msg == state.taskbar && msg != 0 {
+        let ok = notify(hwnd, NIM_ADD, state.running.get());
+        state.tray.set(ok);
+        if !ok {
+            restore(hwnd);
+        }
+    } else if msg == WM_SYSCOMMAND
+        && w & 0xfff0 == SC_MINIMIZE as usize
+        && state.minimize.get()
+        && state.tray.get()
+    {
+        ShowWindow(hwnd, SW_HIDE);
+        return 0;
+    } else if msg == TRAY || msg == WM_HOTKEY {
+        let action = match (msg, w as i32, l as u32) {
+            (TRAY, _, WM_LBUTTONUP) => 1,
+            (TRAY, _, WM_RBUTTONUP) => menu(hwnd, state.running.get()),
+            (WM_HOTKEY, TOGGLE, _) => 2,
+            (WM_HOTKEY, SHOW, _) => 1,
+            _ => 0,
+        };
+        match action {
+            1 => restore(hwnd),
+            2 => {
+                state.pending.set(true);
+                state.ctx.request_repaint();
+                if IsWindowVisible(hwnd) == 0 {
+                    PostMessageW(hwnd, WM_PAINT, 0, 0);
+                }
+            }
+            3 => {
+                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            }
+            _ => {}
+        }
+        return 0;
+    }
+    DefSubclassProc(hwnd, msg, w, l)
+}
+
+pub(super) struct Desktop {
+    hwnd: usize,
+    state: Rc<State>,
+    launch: bool,
+    hide_at_start: bool,
+    warning: Option<String>,
+}
+
+impl Desktop {
+    pub fn new(cc: &eframe::CreationContext<'_>, settings: &AppSettings) -> Self {
+        let handle = cc.window_handle().ok().map(|h| h.as_raw());
+        let hwnd = match handle {
+            Some(RawWindowHandle::Win32(h)) => h.hwnd.get() as HWND,
+            _ => null_mut(),
+        };
+        let launch = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+            .open_subkey(KEY)
+            .and_then(|k| k.get_value::<String, _>(NAME))
+            .is_ok();
+        let state = Rc::new(State {
+            ctx: cc.egui_ctx.clone(),
+            tray: Cell::new(false),
+            minimize: Cell::new(settings.minimize_to_tray),
+            running: Cell::new(false),
+            pending: Cell::new(false),
+            taskbar: unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) },
+        });
+        let mut warning = None;
+        unsafe {
+            let raw = Rc::into_raw(state.clone());
+            if !hwnd.is_null()
+                && SetWindowSubclass(hwnd, Some(messages), TRAY as usize, raw as usize) != 0
+            {
+                state.tray.set(notify(hwnd, NIM_ADD, false));
+                SetTimer(hwnd, TRAY_TIMER, 2000, None);
+                if settings.hotkeys && !set_keys(hwnd, true) {
+                    warning = Some(
+                        "Сочетание клавиш занято. Отключите и включите горячие клавиши ещё раз."
+                            .into(),
+                    );
+                }
+            } else {
+                drop(Rc::from_raw(raw));
+            }
+        }
+        Self {
+            hwnd: hwnd as usize,
+            state,
+            launch,
+            hide_at_start: std::env::args_os().any(|s| s == "--tray"),
+            warning,
+        }
+    }
+    pub fn sync_minimize(&self, enabled: bool) {
+        self.state.minimize.set(enabled);
+    }
+    pub fn poll(&mut self, running: bool) -> bool {
+        if self.state.running.replace(running) != running && self.state.tray.get() {
+            notify(self.hwnd as HWND, NIM_MODIFY, running);
+        }
+        if self.hide_at_start {
+            self.hide_at_start = false;
+            if self.state.tray.get() {
+                unsafe {
+                    // eframe shows the window after painting its first frame.
+                    PostMessageW(self.hwnd as HWND, HIDE_ON_START, 0, 0);
+                }
+            }
+        }
+        self.state.pending.replace(false)
+    }
+    pub fn show(&self) {
+        restore(self.hwnd as HWND);
+    }
+    pub fn settings(
+        &mut self,
+        ui: &mut egui::Ui,
+        c: &ThemeColors,
+        settings: &mut AppSettings,
+    ) -> bool {
+        let mut save = false;
+        panel(c,18.).show(ui,|ui|{
+            ui.set_width(ui.available_width());
+            ui.label(title("Быстрый доступ",16.));
+            if !self.state.tray.get(){ui.colored_label(c.warning,"Значок в трее недоступен.");return;}
+            if ui.checkbox(&mut settings.minimize_to_tray,"При сворачивании скрывать окно в трей").changed(){
+                self.state.minimize.set(settings.minimize_to_tray);save=true;
+            }
+            if ui.checkbox(&mut self.launch,"Запускать в трее при входе в Windows").changed(){
+                if let Err(e)=autostart(self.launch){self.launch=!self.launch;self.warning=Some(e);}
+            }
+            ui.label(RichText::new("При запуске Windows может запросить права администратора.").size(13.).color(c.text_secondary));
+            if ui.checkbox(&mut settings.hotkeys,"Глобальные горячие клавиши").changed(){
+                if set_keys(self.hwnd as HWND,settings.hotkeys){self.warning=None;}
+                else{settings.hotkeys=false;self.warning=Some("Сочетание уже используется другой программой.".into());}
+                save=true;
+            }
+            ui.label(RichText::new("Ctrl + Alt + F9    Включить или отключить VPN\nCtrl + Alt + F10   Показать окно").color(c.text_secondary));
+            if let Some(msg)=&self.warning{ui.colored_label(c.warning,msg);}
+            if ui.button("Свернуть в трей").clicked(){unsafe{ShowWindow(self.hwnd as HWND,SW_HIDE);}}
+        });
+        save
+    }
+}

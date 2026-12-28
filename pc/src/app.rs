@@ -3,8 +3,10 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::thread;
 
 use eframe::egui::{self, Color32, Frame, Layout, Margin, RichText, Stroke, Vec2};
+mod desktop;
 mod subscriptions;
 mod traffic;
+mod transfer;
 mod widgets;
 use crate::generator::generate_singbox_config;
 use crate::parser::{fetch_and_parse_subscription, SubscriptionResult};
@@ -26,6 +28,8 @@ enum ViewScreen {
 
 pub struct VpnApp {
     settings: AppSettings,
+    desktop: desktop::Desktop,
+    transfer: transfer::TransferUi,
     settings_path: PathBuf,
     runner: SingBoxRunner,
 
@@ -84,6 +88,8 @@ impl VpnApp {
         let (_, ping_rx) = channel();
 
         let mut app = Self {
+            desktop: desktop::Desktop::new(cc, &settings),
+            transfer: transfer::TransferUi::default(),
             settings,
             settings_path,
             runner: SingBoxRunner::new(app_dir),
@@ -139,6 +145,7 @@ impl VpnApp {
         }
 
         self.poll_sources();
+        self.poll_qr();
     }
 
     fn start_ping_all(&mut self) {
@@ -745,6 +752,10 @@ impl VpnApp {
 
     fn render_settings_screen(&mut self, ui: &mut egui::Ui, c: &ThemeColors) {
         ui.label(title("Настройки", 21.));
+        if self.desktop.settings(ui, c, &mut self.settings) {
+            self.save_settings();
+        }
+        self.transfer_panel(ui, c);
         if row(
             ui,
             c,
@@ -983,6 +994,13 @@ impl eframe::App for VpnApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.update_channels();
         ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        let was_running = self.runner.is_running();
+        if self.desktop.poll(was_running) {
+            self.toggle_connection();
+            if !was_running && !self.runner.is_running() {
+                self.desktop.show();
+            }
+        }
         self.draw(ctx, self.runner.is_running());
     }
 

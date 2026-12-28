@@ -33,8 +33,10 @@ pub fn restart_as_admin() {
         use std::os::windows::ffi::OsStrExt;
         let op: Vec<u16> = std::ffi::OsStr::new("runas").encode_wide().chain(std::iter::once(0)).collect();
         let file: Vec<u16> = exe.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let tray: Vec<u16> = "--tray\0".encode_utf16().collect();
+        let args = if std::env::args_os().any(|s| s == "--tray") { tray.as_ptr() } else { std::ptr::null() };
         unsafe {
-            ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), 1);
+            ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), file.as_ptr(), args, std::ptr::null(), 1);
         }
         std::process::exit(0);
     }

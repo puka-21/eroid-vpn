@@ -215,6 +215,14 @@ class MainActivity : ComponentActivity() {
                     )
                     Page.Settings -> SettingsPanel(
                         settings, fetcher.getHardwareId(settings.customHwid), ::save, { page = it },
+                        busy = busy,
+                        restore = { backup ->
+                            val restored = backup.restore(settings)
+                            val added = restored.subscriptions.drop(settings.subscriptions.size).map { it.url }
+                            save(restored)
+                            refresh(added)
+                            toast("Настройки применены. Новых подписок — ${added.size}")
+                        },
                         copy = { copy("HWID", it) },
                         paste = {
                             val text = runCatching { clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.trim() }.getOrNull()

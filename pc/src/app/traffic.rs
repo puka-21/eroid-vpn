@@ -15,7 +15,7 @@ pub(super) struct Editor {
     error: Option<&'static str>,
 }
 
-fn normalize_site(input: &str) -> Option<String> {
+pub(super) fn normalize_site(input: &str) -> Option<String> {
     let value = input.trim();
     let value = value
         .strip_prefix("*.")
@@ -56,7 +56,7 @@ fn normalize_site(input: &str) -> Option<String> {
     Some(name.to_owned())
 }
 
-fn exe_name(value: &str) -> Option<String> {
+pub(super) fn exe_name(value: &str) -> Option<String> {
     let path = value.trim().trim_matches('"');
     let name = std::path::Path::new(path)
         .file_name()?

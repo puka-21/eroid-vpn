@@ -4,6 +4,8 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
+import com.eroid.vpn.service.EroidVpnService
+import kotlinx.coroutines.*
 import java.io.File
 import java.io.FileOutputStream
 
@@ -18,6 +20,9 @@ class EroidApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
+            EroidVpnService.status.collect { state -> runCatching { VpnWidget.update(this@EroidApplication, state) } }
+        }
     }
 
     fun extractRuleSets() {

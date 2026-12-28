@@ -57,7 +57,7 @@ impl AppSettings {
             .or_else(|| (!self.nodes.is_empty()).then_some(0));
     }
 
-    fn add_sources(&mut self, input: &str) -> Range<usize> {
+    pub(super) fn add_sources(&mut self, input: &str) -> Range<usize> {
         let start = self.subscriptions.len();
         let input = input.trim();
         // Keep pasted JSON and Clash profiles intact.
@@ -169,7 +169,7 @@ pub(super) struct Manager {
     pub input: String,
     pub filter: Option<usize>,
     confirm_remove: Option<usize>,
-    message: Option<String>,
+    pub(super) message: Option<String>,
     downloads: Option<Receiver<Download>>,
     changed: bool,
 }
@@ -344,6 +344,18 @@ impl VpnApp {
                         self.save_settings();
                         self.load_sources(added);
                     }
+                }
+                if ui
+                    .add_enabled(!busy, egui::Button::new("QR из файла"))
+                    .clicked()
+                {
+                    self.read_qr(false);
+                }
+                if ui
+                    .add_enabled(!busy, egui::Button::new("QR из буфера"))
+                    .clicked()
+                {
+                    self.read_qr(true);
                 }
                 if let Some(msg) = &self.subs.message {
                     ui.colored_label(c.text_secondary, msg);

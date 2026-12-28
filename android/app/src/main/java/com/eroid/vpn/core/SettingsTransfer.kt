@@ -1,0 +1,92 @@
+package com.eroid.vpn.core
+
+import com.eroid.vpn.model.*
+import com.google.gson.GsonBuilder
+import com.google.gson.JsonParser
+import java.net.URI
+
+private val transferGson = GsonBuilder().setPrettyPrinting().create()
+
+fun subscriptionLink(value: String): Boolean = runCatching {
+    val uri = URI(value)
+    value.length <= 16384 && !value.any(Char::isWhitespace) &&
+        uri.scheme in listOf("https", "http", "vless", "trojan", "wireguard") && !uri.rawAuthority.isNullOrBlank()
+}.getOrDefault(false)
+
+// This allowlist is shared with the Windows client. Never export cached nodes,
+// device identity, session data or arbitrary client configuration.
+data class SettingsTransfer(
+    val format: String, val platform: String, val theme: String,
+    val routing: String, val sites: List<String>, val apps: List<String>,
+    val geoSite: Boolean, val geoIp: Boolean, val adBlock: Boolean,
+    val bypass: List<String>, val dns: String, val fingerprint: String,
+    val links: List<String>, val android: AndroidOptions? = null
+) {
+    data class AndroidOptions(val mtu: Int, val stack: String, val blockQuic: Boolean, val dnsDirect: String)
+
+    fun restore(current: AppSettings): AppSettings {
+        val old = current.core
+        val local = platform == "android"
+        val mode = TrafficMode.valueOf(routing)
+        val options = android.takeIf { local }
+        val traffic = Traffic(
+            mode = if (!local && mode == TrafficMode.APPS) old.traffic.mode else mode,
+            apps = if (local) apps.distinct() else old.traffic.apps,
+            sites = sites.distinct()
+        )
+        val core = old.copy(
+            traffic = traffic, enableGeoSiteRu = geoSite, enableGeoIpRu = geoIp, enableAdBlock = adBlock,
+            customBypassDomains = bypass, dnsRemote = dns, utlsFingerprint = fingerprint,
+            mtu = options?.mtu ?: old.mtu, stack = options?.stack ?: old.stack,
+            blockQuic = options?.blockQuic ?: old.blockQuic, dnsDirect = options?.dnsDirect ?: old.dnsDirect
+        )
+        val extra = links.distinct().filterNot { link -> current.subscriptions.any { it.url == link } }
+        return current.copy(theme = AppTheme.valueOf(theme), core = core,
+            subscriptions = current.subscriptions + extra.map { SubscriptionProfile(it) })
+    }
+
+    companion object {
+        const val LIMIT = 1048576
+        private const val FORMAT = "eroid-settings-v1"
+
+        fun export(settings: AppSettings, includeLinks: Boolean): String {
+            val c = settings.core
+            val transfer = SettingsTransfer(FORMAT, "android", settings.theme.name,
+                c.traffic.mode.name, c.traffic.sites, c.traffic.apps, c.enableGeoSiteRu,
+                c.enableGeoIpRu, c.enableAdBlock, c.customBypassDomains, c.dnsRemote, c.utlsFingerprint,
+                if (includeLinks) settings.subscriptions.map { it.url }.filter(::subscriptionLink).distinct() else emptyList(),
+                AndroidOptions(c.mtu, c.stack, c.blockQuic, c.dnsDirect))
+            return transferGson.toJson(transfer).also { parse(it) }
+        }
+
+        private fun validDns(value: String) = value.length in 1..253 &&
+            value.all { it.isLetterOrDigit() || it in ".:-" }
+
+        fun parse(text: String): SettingsTransfer {
+            require(text.toByteArray().size <= LIMIT)
+            val root = JsonParser.parseString(text.removePrefix("\uFEFF")).asJsonObject
+            for (key in listOf("geoSite", "geoIp", "adBlock")) require(root[key].asJsonPrimitive.isBoolean)
+            for (key in listOf("apps", "sites", "links", "bypass")) {
+                val values = root[key].asJsonArray
+                require(values.size() <= 2048 && values.all { it.asJsonPrimitive.isString })
+            }
+            val data = transferGson.fromJson(root, SettingsTransfer::class.java)
+            with(data) {
+                require(format == FORMAT && platform in listOf("windows", "android"))
+                AppTheme.valueOf(theme)
+                TrafficMode.valueOf(routing)
+                require(sites.all { normalizeSite(it) == it })
+                require(bypass.all { it.isNotBlank() && it.length <= 253 && !it.any(Char::isWhitespace) })
+                require(validDns(dns) && fingerprint in listOf("chrome","firefox","safari","ios","random"))
+                require(links.size <= 256 && links.all(::subscriptionLink))
+                if (platform == "android") {
+                    require(apps.all { id -> id.length in 1..255 && id.all { it.isLetterOrDigit() || it in "._" } })
+                    val options = requireNotNull(android)
+                    require(options.mtu in 1280..9000 && options.stack in listOf("mixed", "system", "gvisor"))
+                    require(validDns(options.dnsDirect))
+                }
+            }
+            return data
+        }
+    }
+}
