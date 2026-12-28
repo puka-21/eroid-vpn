@@ -32,3 +32,16 @@ android/captures/
 # Local executables and Windows batch files
 *.exe
 *.bat
+
+# Local VPN credentials, generated configuration and signing material
+settings.json
+settings.dat
+runtime_config.json
+check-*.json
+*.p12
+*.jks
+*.keystore
+*.pfx
+*.key
+*.dpapi
+keystore.properties
