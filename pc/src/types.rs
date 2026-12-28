@@ -91,18 +91,16 @@ impl Default for CoreConfig {
     fn default() -> Self {
         Self {
             traffic: Traffic::default(),
-            log_level: "info".to_string(),
+            log_level: "warn".to_string(),
             stack: "mixed".to_string(),
             mtu: 9000,
             strict_route: true,
             auto_route: true,
             utls_fingerprint: "chrome".to_string(),
-            enable_geosite_ru: true,
-            enable_geoip_ru: true,
-            enable_adblock: true,
-            custom_bypass_domains:
-                "gosuslugi.ru, sberbank.ru, tbank.ru, yandex.ru, vk.com, avito.ru, ozon.ru"
-                    .to_string(),
+            enable_geosite_ru: false,
+            enable_geoip_ru: false,
+            enable_adblock: false,
+            custom_bypass_domains: String::new(),
         }
     }
 }
@@ -112,6 +110,8 @@ impl Default for CoreConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Subscription {
     pub url: String,
+    #[serde(default)]
+    pub hwid: String,
     pub node_count: usize,
     #[serde(skip)]
     pub error: Option<String>,
@@ -128,6 +128,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub hotkeys: bool,
     #[serde(default)]
+    pub block_outside_tun: bool,
+    #[serde(default)]
     pub sub_url: String,
     #[serde(default)]
     pub subscriptions: Vec<Subscription>,
@@ -135,7 +137,6 @@ pub struct AppSettings {
     pub dns: String,
     pub port: u16,
     pub selected_idx: Option<usize>,
-    pub hwid: String,
     pub theme: AppTheme,
     pub core_config: CoreConfig,
     pub nodes: Vec<Node>,
@@ -150,32 +151,16 @@ impl Default for AppSettings {
         Self {
             minimize_to_tray: true,
             hotkeys: false,
+            block_outside_tun: false,
             sub_url: String::new(),
             subscriptions: Vec::new(),
             mode: RunMode::Tun,
             dns: "8.8.8.8".to_string(),
             port: 2080,
             selected_idx: None,
-            hwid: get_or_create_default_hwid(),
             theme: AppTheme::Nordic,
             core_config: CoreConfig::default(),
             nodes: Vec::new(),
         }
     }
-}
-
-pub fn get_or_create_default_hwid() -> String {
-    use winreg::enums::HKEY_LOCAL_MACHINE;
-    use winreg::RegKey;
-
-    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-    if let Ok(crypto) = hklm.open_subkey(r"SOFTWARE\Microsoft\Cryptography") {
-        if let Ok(guid) = crypto.get_value::<String, _>("MachineGuid") {
-            let clean = guid.trim().to_string();
-            if !clean.is_empty() {
-                return clean;
-            }
-        }
-    }
-    "a1b2c3d4-e5f6-47b8-bc23-c90ad7a17726".to_string()
 }

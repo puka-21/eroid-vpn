@@ -7,10 +7,15 @@ import java.net.URI
 
 private val transferGson = GsonBuilder().setPrettyPrinting().create()
 
+fun validHwid(value: String): Boolean = value.length <= 128 && value.all {
+    it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "-_.:"
+}
+
 fun subscriptionLink(value: String): Boolean = runCatching {
     val uri = URI(value)
     value.length <= 16384 && !value.any(Char::isWhitespace) &&
-        uri.scheme in listOf("https", "http", "vless", "trojan", "wireguard") && !uri.rawAuthority.isNullOrBlank()
+        uri.scheme in listOf("https", "vless", "trojan", "wireguard") && !uri.host.isNullOrBlank() &&
+        (uri.scheme != "https" || uri.rawUserInfo == null)
 }.getOrDefault(false)
 
 // This allowlist is shared with the Windows client. Never export cached nodes,
@@ -59,8 +64,7 @@ data class SettingsTransfer(
             return transferGson.toJson(transfer).also { parse(it) }
         }
 
-        private fun validDns(value: String) = value.length in 1..253 &&
-            value.all { it.isLetterOrDigit() || it in ".:-" }
+        private fun validDns(value: String) = validDnsAddress(value)
 
         fun parse(text: String): SettingsTransfer {
             require(text.toByteArray().size <= LIMIT)
@@ -76,7 +80,7 @@ data class SettingsTransfer(
                 AppTheme.valueOf(theme)
                 TrafficMode.valueOf(routing)
                 require(sites.all { normalizeSite(it) == it })
-                require(bypass.all { it.isNotBlank() && it.length <= 253 && !it.any(Char::isWhitespace) })
+                require(bypass.all { normalizeSite(it) == it })
                 require(validDns(dns) && fingerprint in listOf("chrome","firefox","safari","ios","random"))
                 require(links.size <= 256 && links.all(::subscriptionLink))
                 if (platform == "android") {

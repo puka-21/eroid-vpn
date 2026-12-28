@@ -41,10 +41,8 @@ fn valid_link(s: &str) -> bool {
         && !s.chars().any(|c| c.is_whitespace() || c.is_control())
         && url::Url::parse(s).is_ok_and(|u| {
             u.has_host()
-                && matches!(
-                    u.scheme(),
-                    "http" | "https" | "vless" | "trojan" | "wireguard"
-                )
+                && (u.scheme() != "https" || (u.username().is_empty() && u.password().is_none()))
+                && matches!(u.scheme(), "https" | "vless" | "trojan" | "wireguard")
         })
 }
 
@@ -122,11 +120,7 @@ impl Backup {
             || !matches!(s.platform.as_str(), "windows" | "android")
             || theme(&s.theme).is_none()
             || !matches!(s.routing.as_str(), "SITES" | "APPS" | "ALL")
-            || !(1..=253).contains(&s.dns.len())
-            || !s
-                .dns
-                .chars()
-                .all(|c| c.is_alphanumeric() || ".:-".contains(c))
+            || !crate::generator::valid_dns(&s.dns)
             || !matches!(
                 s.fingerprint.as_str(),
                 "chrome" | "firefox" | "safari" | "ios" | "random"
@@ -142,7 +136,7 @@ impl Backup {
                 .all(|v| traffic::normalize_site(v).as_ref() == Some(v))
             || s.bypass
                 .iter()
-                .any(|v| v.is_empty() || v.len() > 253 || v.chars().any(char::is_whitespace))
+                .any(|v| traffic::normalize_site(v).as_ref() != Some(v))
         {
             return None;
         }
@@ -427,8 +421,8 @@ mod tests {
     #[test]
     fn backup_is_private_by_default_and_merges_links() {
         let mut source = AppSettings::default();
-        source.hwid = "private-identity".into();
         source.add_sources("https://example.org/test-secret");
+        source.subscriptions[0].hwid = "private-identity".into();
         source.theme = AppTheme::TokyoNight;
         let private = serde_json::to_string(&Backup::from_settings(&source, false)).unwrap();
         assert!(!private.contains("private-identity") && !private.contains("test-secret"));
@@ -439,7 +433,7 @@ mod tests {
         assert_eq!(Backup::parse(&data).unwrap().apply(&mut dest).len(), 0);
         assert_eq!(dest.subscriptions.len(), 2);
         assert_eq!(dest.theme, AppTheme::TokyoNight);
-        assert_ne!(dest.hwid, source.hwid);
+        assert!(dest.subscriptions[1].hwid.is_empty());
     }
     #[test]
     fn rejects_invalid_links_and_preserves_device_rules() {

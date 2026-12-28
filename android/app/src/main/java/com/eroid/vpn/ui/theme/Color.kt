@@ -20,14 +20,15 @@ data class ThemeColors(
 fun getThemeColors(theme: AppTheme): ThemeColors {
     return when (theme) {
         AppTheme.NORDIC -> ThemeColors(
-            background = Color(0xFF171B23),
-            surface = Color(0xFF1E222B),
-            surfaceElevated = Color(0xFF242932),
-            primary = Color(0xFF4CDEED),
+            background = Color(0xFF0B0E13),
+            surface = Color(0xFF15191F),
+            surfaceElevated = Color(0xFF1B2129),
+            primary = Color(0xFFB2FF66),
             primaryText = Color(0xFFF7F8FC),
             secondaryText = Color(0xFFBCC4CE),
             textMuted = Color(0xFF9CA6B3),
-            border = Color(0xFF333943)
+            border = Color(0xFF2B3039),
+            pingGood = Color(0xFFB2FF66)
         )
         AppTheme.OLED -> ThemeColors(
             background = Color(0xFF000000),

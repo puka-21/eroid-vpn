@@ -54,7 +54,7 @@ data class Node(
 ) : Serializable
 
 enum class AppTheme(val displayName: String) {
-    NORDIC("Nordic Deep"),
+    NORDIC("EROID Lime"),
     OLED("Void OLED"),
     CYBERPUNK("Cyberpunk Neon"),
     EMERALD("Emerald Mint"),
@@ -88,23 +88,23 @@ data class CoreConfig(
     var stack: String = "gvisor",
     var utlsFingerprint: String = "chrome",
     var mtu: Int = 1420,
-    var enableGeoSiteRu: Boolean = true,
-    var enableGeoIpRu: Boolean = true,
-    var enableAdBlock: Boolean = true,
+    var enableGeoSiteRu: Boolean = false,
+    var enableGeoIpRu: Boolean = false,
+    var enableAdBlock: Boolean = false,
     var blockQuic: Boolean = true,
     var dnsRemote: String = "8.8.8.8",
-    var dnsDirect: String = "77.88.8.8",
-    var customBypassDomains: List<String> = listOf("gosuslugi.ru", "sberbank.ru", "tbank.ru", "vk.com", "yandex.ru")
+    var dnsDirect: String = "1.1.1.1",
+    var customBypassDomains: List<String> = emptyList()
 ) : Serializable
 
 data class SubscriptionProfile(
     val url: String,
-    val servers: List<Node> = emptyList()
+    val servers: List<Node> = emptyList(),
+    val hwid: String? = null
 ) : Serializable
 
 data class AppSettings(
     var subscriptionUrl: String = "",
-    var customHwid: String = "",
     var selectedNodeIndex: Int = 0,
     var theme: AppTheme = AppTheme.NORDIC,
     var core: CoreConfig = CoreConfig(),
@@ -138,6 +138,7 @@ enum class VpnStatus {
     DISCONNECTED,
     CONNECTING,
     CONNECTED,
+    BLOCKED,
     DISCONNECTING,
     ERROR
 }

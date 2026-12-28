@@ -12,7 +12,7 @@ class TrafficTest {
 
     private fun config(traffic: Traffic): JsonObject {
         val node = Node("Test", "127.0.0.1", 9, NodeType.VLESS, "",
-            vless = VlessConfig("00000000-0000-4000-8000-000000000001"))
+            vless = VlessConfig(java.util.UUID(0,1).toString(), security = "tls"))
         return gson.fromJson(ConfigGenerator().generateJson(node, CoreConfig(traffic = traffic)), JsonObject::class.java)
     }
 
@@ -23,7 +23,7 @@ class TrafficTest {
         val selection = Traffic(TrafficMode.APPS, listOf("sample.one", "sample.two"), listOf("example.ru"))
         val settings = old.copy(core = old.core.copy(traffic = selection))
         assertEquals(selection, gson.fromJson(gson.toJson(settings), AppSettings::class.java).core.traffic)
-        assertTrue(config(old.core.traffic).toString().contains("2ip.ru"))
+        assertFalse(config(old.core.traffic).toString().contains("2ip.ru"))
     }
 
     @Test fun onlySelectedDomainsUseProxyAndRemoteDns() {

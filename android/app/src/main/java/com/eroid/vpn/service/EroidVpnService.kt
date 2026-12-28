@@ -49,6 +49,11 @@ class EroidVpnService : VpnService(), PlatformInterface {
         private val _status = MutableStateFlow(VpnStatus.DISCONNECTED)
         val status: StateFlow<VpnStatus> = _status.asStateFlow()
 
+        private val _speed = MutableStateFlow<Pair<Long, Long>?>(null)
+        val speed = _speed.asStateFlow()
+        @Volatile var connectedAt = 0L
+            private set
+
         private val _currentNode = MutableStateFlow<Node?>(null)
         val currentNode: StateFlow<Node?> = _currentNode.asStateFlow()
 
@@ -59,12 +64,11 @@ class EroidVpnService : VpnService(), PlatformInterface {
         val logs: SharedFlow<String> = _logs.asSharedFlow()
 
         fun log(msg: String) {
-            Log.d("EroidVPN", msg)
             _logs.tryEmit(msg)
         }
     }
 
-    private var vpnInterface: ParcelFileDescriptor? = null
+    @Volatile private var vpnInterface: ParcelFileDescriptor? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
     private val runner by lazy { BoxRunner(applicationContext) }
@@ -93,7 +97,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
         _activeTraffic.value = core.traffic
         try {
             (application as EroidApplication).createNotificationChannel()
-            val notification = createNotification("Подключение к ${node.name}…")
+            val notification = createNotification("Подключение…")
             if (Build.VERSION.SDK_INT >= 34) {
                 startForeground(NOTIFICATION_ID, notification,
                     android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -101,7 +105,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
                 startForeground(NOTIFICATION_ID, notification)
             }
         } catch (e: Exception) {
-            log("Не удалось запустить службу VPN: ${e.message}")
+            log("Не удалось запустить службу VPN")
             stopVpn(failed = true)
             return
         }
@@ -109,148 +113,47 @@ class EroidVpnService : VpnService(), PlatformInterface {
         startJob = scope.launch {
             try {
                 val started = withContext(Dispatchers.IO) {
-                    val resolved = resolveNodeAddress(node)
+                    val resolved = node
                     ensureActive()
                     (application as EroidApplication).extractRuleSets()
                     val config = ConfigGenerator().generateJson(resolved, core, java.io.File(filesDir, "rules"))
                     ensureActive()
-                    runner.start(config, this@EroidVpnService) {
-                        scope.launch { stopVpn() }
+                    runner.start(config, this@EroidVpnService, { rates ->
+                        if (!stopping) _speed.value = rates
+                    }) {
+                        scope.launch { engineStopped() }
                     }
                 }
                 if (!started) {
                     stopVpn(failed = true)
-                } else if (!stopping) {
+                } else if (!stopping && _status.value != VpnStatus.BLOCKED) {
+                    connectedAt = android.os.SystemClock.elapsedRealtime()
                     _status.value = VpnStatus.CONNECTED
                     getSystemService(android.app.NotificationManager::class.java)
-                        .notify(NOTIFICATION_ID, createNotification("Подключено: ${node.name}"))
+                        .notify(NOTIFICATION_ID, createNotification("VPN включён"))
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: LinkageError) {
-                log("Ошибка загрузки ядра (${Build.SUPPORTED_ABIS.joinToString()}): ${e.message}")
+                log("Ошибка загрузки ядра. Проверьте архитектуру APK.")
                 stopVpn(failed = true)
             } catch (e: Exception) {
-                log("Ошибка подключения: ${e.message}")
+                log("Ошибка подключения. Проверьте DNS, профиль и правила VPN.")
                 stopVpn(failed = true)
             }
         }
     }
 
-    /**
-     * Pre-resolves the VPN server hostname to an IPv4 address BEFORE the TUN
-     * interface is opened. At this stage no VPN route is active, so the system
-     * DNS resolver works over the physical NIC without any looping or protect() issues.
-     * If system DNS fails (e.g. on Android emulator), falls back to direct UDP query to 8.8.8.8 / 77.88.8.8.
-     */
-    private fun resolveNodeAddress(node: Node): Node {
-        val host = node.address
-        // If it's already an IP address, nothing to do
-        if (host.isBlank() || host.matches(Regex("^\\d{1,3}(\\.\\d{1,3}){3}$"))) {
-            return node
-        }
-
-        val resolvedIp = try {
-            log("[EROID] Резолвинг $host...")
-            val addresses = InetAddress.getAllByName(host)
-            addresses.filterIsInstance<Inet4Address>().firstOrNull()?.hostAddress
-                ?: addresses.firstOrNull()?.hostAddress
-        } catch (_: Exception) {
-            null
-        } ?: run {
-            log("[EROID] Системный DNS не ответил, опрос 8.8.8.8...")
-            if (stopping) return node
-            resolveViaUdpDns(host, "8.8.8.8")
-                ?: resolveViaUdpDns(host, "77.88.8.8")
-                ?: resolveViaUdpDns(host, "1.1.1.1")
-        }
-
-        return if (resolvedIp != null) {
-            log("[EROID] $host → $resolvedIp")
-            val updatedVless = if (node.vless != null && node.vless.sni.isNullOrBlank()) {
-                node.vless.copy(sni = host)
-            } else node.vless
-            val updatedTrojan = if (node.trojan != null && node.trojan.sni.isNullOrBlank()) {
-                node.trojan.copy(sni = host)
-            } else node.trojan
-            node.copy(address = resolvedIp, vless = updatedVless, trojan = updatedTrojan)
-        } else {
-            log("[EROID] Резолвинг $host не удался, используем hostname")
-            node
-        }
-    }
-
-    private fun resolveViaUdpDns(domain: String, dnsServer: String): String? {
-        if (stopping) return null
-        var socket: java.net.DatagramSocket? = null
-        return try {
-            socket = java.net.DatagramSocket().apply { soTimeout = 2500 }
-            val out = java.io.ByteArrayOutputStream()
-            val dataOut = java.io.DataOutputStream(out)
-            dataOut.writeShort(0x1a2b) // Transaction ID
-            dataOut.writeShort(0x0100) // Flags: standard query, recursion desired
-            dataOut.writeShort(1)      // 1 question
-            dataOut.writeShort(0)
-            dataOut.writeShort(0)
-            dataOut.writeShort(0)
-            for (part in domain.split(".")) {
-                val bytes = part.toByteArray(java.nio.charset.StandardCharsets.US_ASCII)
-                dataOut.writeByte(bytes.size)
-                dataOut.write(bytes)
-            }
-            dataOut.writeByte(0)
-            dataOut.writeShort(1) // Type A
-            dataOut.writeShort(1) // Class IN
-
-            val query = out.toByteArray()
-            val packet = java.net.DatagramPacket(query, query.size, java.net.InetAddress.getByName(dnsServer), 53)
-            socket.send(packet)
-
-            val buf = ByteArray(1024)
-            val recv = java.net.DatagramPacket(buf, buf.size)
-            socket.receive(recv)
-
-            val inStream = java.io.DataInputStream(java.io.ByteArrayInputStream(recv.data, 0, recv.length))
-            inStream.skipBytes(4)
-            val qdCount = inStream.readUnsignedShort()
-            val anCount = inStream.readUnsignedShort()
-            inStream.skipBytes(4)
-            for (i in 0 until qdCount) {
-                while (true) {
-                    val len = inStream.readUnsignedByte()
-                    if (len == 0) break
-                    inStream.skipBytes(len)
-                }
-                inStream.skipBytes(4)
-            }
-            for (i in 0 until anCount) {
-                val marker = inStream.readUnsignedByte()
-                if ((marker and 0xC0) == 0xC0) {
-                    inStream.skipBytes(1)
-                } else {
-                    var len = marker
-                    while (len > 0) {
-                        inStream.skipBytes(len)
-                        len = inStream.readUnsignedByte()
-                    }
-                }
-                val type = inStream.readUnsignedShort()
-                val clazz = inStream.readUnsignedShort()
-                val ttl = inStream.readInt()
-                val dataLen = inStream.readUnsignedShort()
-                if (type == 1 && dataLen == 4) {
-                    val ip = ByteArray(4)
-                    inStream.readFully(ip)
-                    return java.net.InetAddress.getByAddress(ip).hostAddress
-                } else {
-                    inStream.skipBytes(dataLen)
-                }
-            }
-            null
-        } catch (_: Exception) {
-            null
-        } finally {
-            try { socket?.close() } catch (_: Exception) {}
+    // libbox duplicates our descriptor. Keep the original TUN open after an
+    // unexpected engine stop so captured traffic cannot use a direct route.
+    private fun engineStopped() {
+        if (stopping) return
+        if (vpnInterface == null) { stopVpn(failed = true); return }
+        _status.value = VpnStatus.BLOCKED
+        log("Ядро остановлено. Трафик в VPN заблокирован до отключения.")
+        runCatching {
+            getSystemService(android.app.NotificationManager::class.java).notify(
+                NOTIFICATION_ID, createNotification("Ядро остановлено. Трафик заблокирован"))
         }
     }
 
@@ -259,6 +162,8 @@ class EroidVpnService : VpnService(), PlatformInterface {
     private fun stopVpn(failed: Boolean = false) {
         if (stopping) return
         stopping = true
+        connectedAt = 0L
+        _speed.value = null
         _status.value = VpnStatus.DISCONNECTING
         val starting = startJob
         starting?.cancel()
@@ -334,9 +239,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
             }
         }
         if (!hasDefaultRoute) {
-            try {
-                builder.addRoute("0.0.0.0", 0)
-            } catch (_: Exception) {}
+            builder.addRoute("0.0.0.0", 0)
         }
 
         // Intentionally NO IPv6 routes or addresses added here.
@@ -354,7 +257,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
             }
         }
         if (!hasDns) {
-            builder.addDnsServer("77.88.8.8")
+            builder.addDnsServer("172.19.0.2")
         }
 
         try {
@@ -386,7 +289,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
         val pfd = builder.establish() ?: throw IllegalStateException("Не удалось создать VPN интерфейс")
         closeTun()
         vpnInterface = pfd
-        log("[EROID] VPN интерфейс создан (fd=${pfd.fd}, MTU=$mtu)")
+        log("[EROID] VPN-интерфейс создан")
         // libbox duplicates the borrowed descriptor. Android must close the original.
         return pfd.fd
     }
@@ -412,7 +315,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
 
     override fun autoDetectInterfaceControl(fd: Int) {
         val ok = protect(fd)
-        if (!ok) log("[EROID] WARN: protect(fd=$fd) не выполнен")
+        check(ok) { "Не удалось защитить сокет ядра" }
     }
 
     override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
@@ -443,7 +346,6 @@ class EroidVpnService : VpnService(), PlatformInterface {
                 NetworkInterface.getByName(ifaceName)?.index ?: 0
             } catch (_: Exception) { 0 }
             try {
-                log("[EROID] Физический интерфейс: $ifaceName (idx=$ifaceIndex, v4=$isIPv4, v6=$isIPv6)")
                 listener.updateDefaultInterface(ifaceName, ifaceIndex, isIPv4, isIPv6)
             } catch (e: Exception) {
                 Log.w("EroidVPN", "updateDefaultInterface failed", e)

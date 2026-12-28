@@ -1,5 +1,4 @@
-use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const SING_BOX_GZ: &[u8] = include_bytes!("../bin/sing-box.exe.gz");
 const WINTUN_GZ: &[u8] = include_bytes!("../bin/wintun.dll.gz");
@@ -17,32 +16,21 @@ pub fn get_app_dir() -> PathBuf {
     }
 }
 
-pub fn get_app_bin_dir() -> PathBuf {
-    let dir = get_app_dir().join("bin");
-    let _ = std::fs::create_dir_all(&dir);
-    dir
-}
-
-pub fn ensure_binaries_extracted() -> Result<PathBuf, String> {
-    let bin_dir = get_app_bin_dir();
-
-    extract_gz(SING_BOX_GZ, &bin_dir.join("sing-box.exe"))?;
-    extract_gz(WINTUN_GZ, &bin_dir.join("wintun.dll"))?;
-    extract_gz(LIB_CRONET_GZ, &bin_dir.join("libcronet.dll"))?;
-
-    Ok(bin_dir)
-}
-
-fn extract_gz(data: &[u8], target: &Path) -> Result<(), String> {
-    if target.exists() && target.metadata().map(|m| m.len()).unwrap_or(0) > 1000 {
-        return Ok(());
+// Never execute a cached executable or DLL from a previous run.
+pub fn extract_core() -> Result<tempfile::TempDir, String> {
+    let dir = tempfile::Builder::new()
+        .prefix("eroid-core-")
+        .tempdir_in(get_app_dir())
+        .map_err(|_| "Не удалось создать рабочий каталог ядра")?;
+    for (name, data) in [
+        ("sing-box.exe", SING_BOX_GZ),
+        ("wintun.dll", WINTUN_GZ),
+        ("libcronet.dll", LIB_CRONET_GZ),
+    ] {
+        let mut output = std::fs::File::create_new(dir.path().join(name))
+            .map_err(|_| "Ошибка создания файла ядра")?;
+        std::io::copy(&mut flate2::read::GzDecoder::new(data), &mut output)
+            .map_err(|_| "Ошибка распаковки встроенного ядра")?;
     }
-    let mut decoder = flate2::read::GzDecoder::new(data);
-    let mut decompressed = Vec::new();
-    decoder
-        .read_to_end(&mut decompressed)
-        .map_err(|e| format!("Decompress error: {e}"))?;
-    std::fs::write(target, decompressed)
-        .map_err(|e| format!("Failed to write {}: {e}", target.display()))?;
-    Ok(())
+    Ok(dir)
 }

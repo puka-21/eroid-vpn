@@ -1,0 +1,460 @@
+use super::*;
+use egui::{pos2, vec2, Align2, FontId, Rect, Sense};
+use std::time::Instant;
+use windows_sys::Win32::NetworkManagement::IpHelper::{
+    ConvertInterfaceAliasToLuid, GetIfEntry2, MIB_IF_ROW2,
+};
+
+#[derive(Default)]
+pub(super) struct Session {
+    start: Option<Instant>,
+    mode: Option<RunMode>,
+    name: String,
+    sampled: Option<Instant>,
+    totals: Option<(u64, u64)>,
+    rates: Option<(u64, u64)>,
+}
+
+fn counters() -> Option<(u64, u64)> {
+    // Read the tunnel alone. System-wide counters include unrelated applications.
+    let alias: Vec<u16> = "singbox-tun".encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        let mut row: MIB_IF_ROW2 = std::mem::zeroed();
+        if ConvertInterfaceAliasToLuid(alias.as_ptr(), &mut row.InterfaceLuid) != 0
+            || GetIfEntry2(&mut row) != 0
+        {
+            return None;
+        }
+        Some((row.InOctets, row.OutOctets))
+    }
+}
+
+impl Session {
+    pub(super) fn begin(&mut self, mode: RunMode, name: String) {
+        *self = Self {
+            start: Some(Instant::now()),
+            mode: Some(mode),
+            name,
+            ..Default::default()
+        };
+    }
+    pub(super) fn sample(&mut self, running: bool) {
+        if !running {
+            if self.start.is_some() {
+                *self = Self::default()
+            }
+            return;
+        }
+        if self.mode != Some(RunMode::Tun)
+            || self.sampled.is_some_and(|t| t.elapsed().as_millis() < 950)
+        {
+            return;
+        }
+        let now = Instant::now();
+        let totals = counters();
+        self.rates = match (self.sampled, self.totals, totals) {
+            (Some(t), Some((a, b)), Some((x, y))) if x >= a && y >= b => {
+                let elapsed = (now - t).as_secs_f64();
+                Some((
+                    ((x - a) as f64 / elapsed) as u64,
+                    ((y - b) as f64 / elapsed) as u64,
+                ))
+            }
+            _ => None,
+        };
+        self.totals = totals;
+        self.sampled = Some(now);
+    }
+}
+
+fn speed(value: Option<u64>) -> String {
+    match value {
+        Some(v) if v >= 1048576 => format!("{:.1} МБ/с", v as f64 / 1048576.),
+        Some(v) if v >= 1024 => format!("{:.1} КБ/с", v as f64 / 1024.),
+        Some(v) => format!("{v} Б/с"),
+        None => "—".to_owned(),
+    }
+}
+impl VpnApp {
+    pub(super) fn navigation(&mut self, ui: &mut egui::Ui, r: Rect, gutter: f32, c: &ThemeColors) {
+        let left = r.left() + (gutter - 17.).max(0.);
+        let y = r.bottom() - 58.;
+        let w = (r.right() - left - (gutter - 17.).max(0.)) / 4.;
+        ui.painter()
+            .hline(r.x_range(), y, Stroke::new(1.0_f32, c.border));
+        for (i, (page, kind, label)) in [
+            (ViewScreen::Main, Icon::Home, "Главная"),
+            (ViewScreen::Servers, Icon::Servers, "Серверы"),
+            (ViewScreen::Traffic, Icon::Route, "Трафик"),
+            (ViewScreen::Settings, Icon::Gear, "Настройки"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let rect = Rect::from_min_size(pos2(left + w * i as f32, y), vec2(w, 58.));
+            let resp = ui
+                .interact(rect, ui.id().with(("nav", i)), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let active = self.current_screen == page
+                || (i == 3
+                    && matches!(
+                        self.current_screen,
+                        ViewScreen::Protection | ViewScreen::Logs
+                    ))
+                || (i == 1 && self.current_screen == ViewScreen::Subscription);
+            let color = if active {
+                c.accent
+            } else if resp.hovered() {
+                c.text_primary
+            } else {
+                c.text_muted
+            };
+            icon(ui.painter(), rect.center() - vec2(0., 9.), kind, 21., color);
+            ui.painter().text(
+                rect.center() + vec2(0., 12.),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(11.),
+                color,
+            );
+            if resp.clicked() {
+                self.current_screen = page;
+                if i == 2 {
+                    self.open_traffic();
+                }
+                if i == 1 {
+                    self.subs.filter = None;
+                    self.search_query.clear();
+                }
+            }
+        }
+    }
+    pub(super) fn header(&mut self, ui: &mut egui::Ui, c: &ThemeColors) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.;
+            if self.current_screen != ViewScreen::Main
+                && header_button(ui, c, Icon::Back, "На главную", false).clicked()
+            {
+                self.current_screen = ViewScreen::Main;
+            }
+            if brand(ui, c).clicked() {
+                self.current_screen = ViewScreen::Main;
+            }
+            ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                if header_button(ui, c, Icon::Add, "Добавить подписку", false).clicked()
+                {
+                    self.current_screen = ViewScreen::Subscription;
+                }
+                if header_button(ui, c, Icon::Scan, "Открыть QR-код из файла", false).clicked()
+                {
+                    self.current_screen = ViewScreen::Subscription;
+                    self.read_qr(false);
+                }
+            });
+        });
+    }
+    pub(super) fn mode_select(&mut self, ui: &mut egui::Ui, c: &ThemeColors) {
+        ui.columns(2, |cols| {
+            for (col, mode, label, kind) in [
+                (0, RunMode::Tun, "VPN (TUN)", Icon::Windows),
+                (1, RunMode::Proxy, "Системный прокси", Icon::Globe),
+            ] {
+                let active = self.settings.mode == mode;
+                if mode_tile(&mut cols[col], c, label, kind, active).clicked() && !active {
+                    if mode == RunMode::Proxy
+                        && self.settings.core_config.traffic.mode != TrafficMode::All
+                    {
+                        self.open_traffic();
+                        return;
+                    }
+                    self.settings.mode = mode;
+                    self.save_settings();
+                }
+            }
+        });
+    }
+    pub(super) fn render_main_screen(&mut self, ui: &mut egui::Ui, c: &ThemeColors, running: bool) {
+        ui.spacing_mut().item_spacing.y = 7.;
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 328.), Sense::hover());
+        let p = ui.painter();
+        let center = pos2(r.center().x, r.top() + 110.);
+        let blocked = self.runner.blocked();
+        let resp = ui
+            .interact(
+                Rect::from_center_size(center, vec2(120., 120.)),
+                ui.id().with("power"),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(if blocked {
+                "Снять блокировку"
+            } else if running {
+                "Отключить"
+            } else {
+                "Подключить"
+            });
+        p.rect_filled(r, 22., c.surface);
+        let status = if blocked {
+            "ТРАФИК ЗАБЛОКИРОВАН"
+        } else if running {
+            "ПОДКЛЮЧЕНО"
+        } else {
+            "ОТКЛЮЧЕНО"
+        };
+        let tint = if blocked {
+            c.danger
+        } else if running {
+            c.accent
+        } else {
+            c.text_secondary
+        };
+        let label = p.text(
+            pos2(r.center().x + 5., r.top() + 25.),
+            Align2::CENTER_CENTER,
+            status,
+            bold(11.5),
+            tint,
+        );
+        p.circle_filled(label.left_center() - vec2(9., 0.), 3., tint);
+        for i in 0..68 {
+            let a = i as f32 * std::f32::consts::TAU / 68.;
+            p.line_segment(
+                [
+                    center + Vec2::angled(a) * 71.,
+                    center + Vec2::angled(a + 0.032) * 71.,
+                ],
+                Stroke::new(1.0_f32, c.accent.gamma_multiply(0.3)),
+            );
+        }
+        p.circle_stroke(
+            center,
+            60.,
+            Stroke::new(
+                1.0_f32,
+                c.accent.gamma_multiply(if running { 0.55 } else { 0.25 }),
+            ),
+        );
+        p.circle_filled(
+            center,
+            if resp.hovered() { 52. } else { 50.5 },
+            if blocked { c.danger } else { c.accent },
+        );
+        icon(p, center, Icon::Power, 56., Color32::from_rgb(14, 19, 12));
+        let secs = self.session.start.map_or(0, |t| t.elapsed().as_secs());
+        p.text(
+            center + vec2(0., 92.),
+            Align2::CENTER_CENTER,
+            format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60),
+            bold(22.),
+            c.text_primary,
+        );
+        let selected = self
+            .settings
+            .nodes
+            .get(self.settings.selected_idx.unwrap_or(0));
+        let detail = if blocked {
+            "Снять блокировку"
+        } else if running {
+            if self.session.mode != Some(self.settings.mode)
+                || self.traffic.active.as_ref() != Some(&self.settings.core_config.traffic)
+                || !selected.is_some_and(|n| display_name(&n.name) == self.session.name)
+            {
+                "Для смены профиля переподключитесь"
+            } else if self.session.mode == Some(RunMode::Proxy) {
+                "Системный прокси активен"
+            } else {
+                "Туннель активен"
+            }
+        } else if selected.is_none() {
+            "Добавьте подписку для подключения"
+        } else {
+            "Нажмите, чтобы подключиться"
+        };
+        p.text(
+            center + vec2(0., 120.),
+            Align2::CENTER_CENTER,
+            detail,
+            FontId::proportional(14.),
+            c.text_secondary,
+        );
+        p.hline(
+            r.left() + 21.0..=r.right() - 21.,
+            r.bottom() - 71.,
+            Stroke::new(1.0_f32, c.border),
+        );
+        let rates = if running {
+            self.session.rates
+        } else {
+            Some((0, 0))
+        };
+        for (x, align, label, value) in [
+            (
+                r.left() + 22.,
+                Align2::LEFT_CENTER,
+                "↓  Входящий",
+                rates.map(|s| s.0),
+            ),
+            (
+                r.right() - 22.,
+                Align2::RIGHT_CENTER,
+                "↑  Исходящий",
+                rates.map(|s| s.1),
+            ),
+        ] {
+            p.text(
+                pos2(x, r.bottom() - 48.),
+                align,
+                label,
+                FontId::proportional(13.),
+                c.text_secondary,
+            );
+            p.text(
+                pos2(x, r.bottom() - 26.),
+                align,
+                speed(value),
+                bold(16.),
+                c.text_primary,
+            );
+        }
+        if resp.clicked() {
+            self.toggle_connection();
+        }
+        ui.horizontal(|ui| {
+            ui.label(title("Профили", 17.));
+            ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                let more = header_button(ui, c, Icon::More, "Управление профилями", false);
+                let id = ui.make_persistent_id("profiles-menu");
+                if more.clicked() {
+                    ui.memory_mut(|m| m.toggle_popup(id));
+                }
+                egui::popup::popup_below_widget(
+                    ui,
+                    id,
+                    &more,
+                    egui::popup::PopupCloseBehavior::CloseOnClick,
+                    |ui| {
+                        ui.set_min_width(204.);
+                        if ui.button("Измерить задержку").clicked()
+                            && self.pings_left == 0
+                            && !self.subs.busy()
+                        {
+                            self.start_ping_all();
+                        }
+                        if ui.button("Управление подписками").clicked() {
+                            self.current_screen = ViewScreen::Subscription;
+                        }
+                        if ui.button("Защита и исключения").clicked() {
+                            self.current_screen = ViewScreen::Protection;
+                        }
+                        if ui.button("Журнал").clicked() {
+                            self.current_screen = ViewScreen::Logs;
+                        }
+                    },
+                );
+                if header_button(ui, c, Icon::Refresh, "Обновить все подписки", false).clicked()
+                {
+                    self.load_sources(0..self.settings.subscriptions.len());
+                }
+                if self.subs.busy() || self.pings_left > 0 {
+                    ui.spinner();
+                }
+            });
+        });
+        if self.settings.subscriptions.is_empty() {
+            if row(
+                ui,
+                c,
+                Icon::Add,
+                "Добавить подписку",
+                "Ссылка, QR-код или изображение",
+            )
+            .clicked()
+            {
+                self.current_screen = ViewScreen::Subscription;
+            }
+        }
+        let mut start = 0;
+        let mut picked = None;
+        for (i, sub) in self.settings.subscriptions.iter().enumerate() {
+            let id = ui.id().with(("collapsed", i));
+            let collapsed = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
+            let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.), Sense::click());
+            let p = ui.painter();
+            icon(
+                p,
+                r.left_center() + vec2(11., 0.),
+                Icon::Layers,
+                19.,
+                c.accent,
+            );
+            let name = if sub.url.starts_with("https://") {
+                url::Url::parse(&sub.url)
+                    .ok()
+                    .and_then(|u| u.host_str().map(str::to_owned))
+                    .unwrap_or_else(|| format!("Личный профиль {}", i + 1))
+            } else {
+                format!("Личный профиль {}", i + 1)
+            };
+            single_line(
+                p,
+                r.left_center() + vec2(33., -10.),
+                r.width() - 72.,
+                &name,
+                bold(15.),
+                c.text_primary,
+            );
+            single_line(
+                p,
+                r.left_center() + vec2(33., 11.),
+                r.width() - 72.,
+                &format!("Серверов — {}", sub.node_count),
+                FontId::proportional(13.),
+                c.text_secondary,
+            );
+            icon(
+                p,
+                r.right_center() - vec2(16., 0.),
+                if collapsed { Icon::Down } else { Icon::Up },
+                16.,
+                c.text_secondary,
+            );
+            if resp
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                ui.data_mut(|d| d.insert_temp(id, !collapsed));
+            }
+            if !collapsed {
+                if sub.node_count == 0
+                    && ui
+                        .button(if sub.loading {
+                            "Загрузка…"
+                        } else {
+                            "Проверить подписку"
+                        })
+                        .clicked()
+                {
+                    self.current_screen = ViewScreen::Subscription;
+                }
+                for j in start..start + sub.node_count {
+                    if server(
+                        ui,
+                        c,
+                        &self.settings.nodes[j],
+                        self.settings.selected_idx == Some(j),
+                        None,
+                    )
+                    .clicked()
+                    {
+                        picked = Some(j);
+                    }
+                }
+            }
+            start += sub.node_count;
+        }
+        if let Some(index) = picked {
+            self.settings.selected_idx = Some(index);
+            self.save_settings();
+        }
+    }
+}

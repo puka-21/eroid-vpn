@@ -20,21 +20,11 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
 
-    // Ensure embedded sing-box and wintun driver are extracted
-    let _ = embed::ensure_binaries_extracted();
-
-    // Ensure proxy is turned off on unexpected crash
-    let default_panic = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        let _ = sysproxy::disable_system_proxy();
-        default_panic(info);
-    }));
-
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title(concat!("EROID VPN ",env!("CARGO_PKG_VERSION")))
-            .with_inner_size(Vec2::new(760.0, 766.0))
-            .with_min_inner_size(Vec2::new(400.0, 520.0)),
+            .with_title(concat!("EROID VPN ", env!("CARGO_PKG_VERSION")))
+            .with_inner_size(Vec2::new(400.0, 784.0))
+            .with_min_inner_size(Vec2::new(376.0, 520.0)),
         ..Default::default()
     };
 

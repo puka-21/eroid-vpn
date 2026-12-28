@@ -43,11 +43,12 @@ struct State {
     tray: Cell<bool>,
     minimize: Cell<bool>,
     running: Cell<bool>,
+    blocked: Cell<bool>,
     pending: Cell<bool>,
     taskbar: u32,
 }
 
-fn notify(hwnd: HWND, operation: u32, running: bool) -> bool {
+fn notify(hwnd: HWND, operation: u32, running: bool, blocked: bool) -> bool {
     unsafe {
         let mut data: NOTIFYICONDATAW = std::mem::zeroed();
         data.cbSize = std::mem::size_of_val(&data) as u32;
@@ -55,7 +56,9 @@ fn notify(hwnd: HWND, operation: u32, running: bool) -> bool {
         data.uID = 1;
         data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         data.uCallbackMessage = TRAY;
-        let tip = wide(if running {
+        let tip = wide(if blocked {
+            "EROID VPN · Трафик заблокирован"
+        } else if running {
             "EROID VPN · Подключено"
         } else {
             "EROID VPN · Отключено"
@@ -127,7 +130,7 @@ fn restore(hwnd: HWND) {
     }
 }
 
-unsafe fn menu(hwnd: HWND, running: bool) -> u32 {
+unsafe fn menu(hwnd: HWND, running: bool, blocked: bool) -> u32 {
     let popup = CreatePopupMenu();
     if popup.is_null() {
         return 0;
@@ -137,7 +140,9 @@ unsafe fn menu(hwnd: HWND, running: bool) -> u32 {
         popup,
         MF_STRING,
         2,
-        wide(if running {
+        wide(if blocked {
+            "Снять блокировку"
+        } else if running {
             "Отключить"
         } else {
             "Подключить"
@@ -179,7 +184,7 @@ unsafe extern "system" fn messages(
     if msg == WM_NCDESTROY {
         KillTimer(hwnd, TRAY_TIMER);
         set_keys(hwnd, false);
-        notify(hwnd, NIM_DELETE, false);
+        notify(hwnd, NIM_DELETE, false, false);
         RemoveWindowSubclass(hwnd, Some(messages), id);
         drop(Rc::from_raw(ptr));
     } else if msg == HIDE_ON_START && state.tray.get() {
@@ -195,7 +200,7 @@ unsafe extern "system" fn messages(
     } else if msg == WM_CLOSE && IsWindowVisible(hwnd) == 0 {
         PostMessageW(hwnd, WM_PAINT, 0, 0);
     } else if msg == state.taskbar && msg != 0 {
-        let ok = notify(hwnd, NIM_ADD, state.running.get());
+        let ok = notify(hwnd, NIM_ADD, state.running.get(), state.blocked.get());
         state.tray.set(ok);
         if !ok {
             restore(hwnd);
@@ -210,7 +215,7 @@ unsafe extern "system" fn messages(
     } else if msg == TRAY || msg == WM_HOTKEY {
         let action = match (msg, w as i32, l as u32) {
             (TRAY, _, WM_LBUTTONUP) => 1,
-            (TRAY, _, WM_RBUTTONUP) => menu(hwnd, state.running.get()),
+            (TRAY, _, WM_RBUTTONUP) => menu(hwnd, state.running.get(), state.blocked.get()),
             (WM_HOTKEY, TOGGLE, _) => 2,
             (WM_HOTKEY, SHOW, _) => 1,
             _ => 0,
@@ -243,8 +248,12 @@ pub(super) struct Desktop {
 }
 
 impl Desktop {
-    pub fn new(cc: &eframe::CreationContext<'_>, settings: &AppSettings) -> Self {
-        let handle = cc.window_handle().ok().map(|h| h.as_raw());
+    pub fn new(
+        ctx: &egui::Context,
+        cc: Option<&eframe::CreationContext<'_>>,
+        settings: &AppSettings,
+    ) -> Self {
+        let handle = cc.and_then(|cc| cc.window_handle().ok().map(|h| h.as_raw()));
         let hwnd = match handle {
             Some(RawWindowHandle::Win32(h)) => h.hwnd.get() as HWND,
             _ => null_mut(),
@@ -254,10 +263,11 @@ impl Desktop {
             .and_then(|k| k.get_value::<String, _>(NAME))
             .is_ok();
         let state = Rc::new(State {
-            ctx: cc.egui_ctx.clone(),
+            ctx: ctx.clone(),
             tray: Cell::new(false),
             minimize: Cell::new(settings.minimize_to_tray),
             running: Cell::new(false),
+            blocked: Cell::new(false),
             pending: Cell::new(false),
             taskbar: unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) },
         });
@@ -267,7 +277,7 @@ impl Desktop {
             if !hwnd.is_null()
                 && SetWindowSubclass(hwnd, Some(messages), TRAY as usize, raw as usize) != 0
             {
-                state.tray.set(notify(hwnd, NIM_ADD, false));
+                state.tray.set(notify(hwnd, NIM_ADD, false, false));
                 SetTimer(hwnd, TRAY_TIMER, 2000, None);
                 if settings.hotkeys && !set_keys(hwnd, true) {
                     warning = Some(
@@ -290,9 +300,10 @@ impl Desktop {
     pub fn sync_minimize(&self, enabled: bool) {
         self.state.minimize.set(enabled);
     }
-    pub fn poll(&mut self, running: bool) -> bool {
-        if self.state.running.replace(running) != running && self.state.tray.get() {
-            notify(self.hwnd as HWND, NIM_MODIFY, running);
+    pub fn poll(&mut self, running: bool, blocked: bool) -> bool {
+        let changed = self.state.blocked.replace(blocked) != blocked;
+        if (self.state.running.replace(running) != running || changed) && self.state.tray.get() {
+            notify(self.hwnd as HWND, NIM_MODIFY, running, blocked);
         }
         if self.hide_at_start {
             self.hide_at_start = false;

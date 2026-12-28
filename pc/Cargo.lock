@@ -1076,7 +1076,7 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "eroid-vpn"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "arboard",
  "base64",
@@ -1088,6 +1088,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
+ "tempfile",
  "ureq",
  "url",
  "windows-sys 0.59.0",

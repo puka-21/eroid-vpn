@@ -13,6 +13,10 @@ class ConfigGenerator {
     fun generateJson(node: Node, core: CoreConfig, rulesDir: File? = null): String {
         val traffic = core.traffic
         require(!traffic.empty) { "Список для VPN пуст" }
+        require(supportedNode(node)) { "Требуется защищённый профиль. Для VLESS включите TLS или Reality." }
+        require(validDnsAddress(core.dnsRemote) && validDnsAddress(core.dnsDirect))
+        require(core.customBypassDomains.all { normalizeSite(it) == it })
+        require(traffic.sites.all { normalizeSite(it) == it })
         val root = JsonObject()
 
         val geoipFile = rulesDir?.let { File(it, "geoip-ru.srs") }
@@ -22,7 +26,7 @@ class ConfigGenerator {
 
         // 1. Log
         val log = JsonObject().apply {
-            addProperty("level", "info")
+            addProperty("disabled", true)
             addProperty("timestamp", true)
         }
         root.add("log", log)
@@ -30,24 +34,20 @@ class ConfigGenerator {
         // 2. DNS
         val dns = JsonObject().apply {
             val servers = JsonArray().apply {
-                // dns-remote — foreign domains via proxy
-                add(JsonObject().apply {
-                    addProperty("type", "udp")
-                    addProperty("tag", "dns-remote")
-                    addProperty("server", core.dnsRemote.ifBlank { "8.8.8.8" })
-                    addProperty("detour", "proxy")
-                })
-                // dns-direct — Russian domains via physical NIC (Yandex DNS 77.88.8.8)
-                add(JsonObject().apply {
-                    addProperty("type", "udp")
-                    addProperty("tag", "dns-direct")
-                    addProperty("server", core.dnsDirect.ifBlank { "77.88.8.8" })
-                })
+                fun resolver(tag: String, address: String) = JsonObject().apply {
+                    val encrypted = address in setOf("8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1")
+                    addProperty("type", if (encrypted) "https" else "udp")
+                    addProperty("tag", tag)
+                    addProperty("server", address)
+                    if (tag == "dns-remote") addProperty("detour", "proxy")
+                }
+                add(resolver("dns-remote", core.dnsRemote))
+                add(resolver("dns-direct", core.dnsDirect))
             }
             add("servers", servers)
 
             when (traffic.mode) {
-                TrafficMode.ALL -> defaultDns(node, core, hasGeosite)
+                TrafficMode.ALL -> defaultDns(core, hasGeosite)
                 // The Android VPN only captures the allowed apps in this mode.
                 TrafficMode.APPS -> addProperty("final", "dns-remote")
                 TrafficMode.SITES -> {
@@ -78,14 +78,22 @@ class ConfigGenerator {
             val stackName = if (core.stack.equals("mixed", ignoreCase = true) || core.stack.isBlank()) "gvisor" else core.stack
             addProperty("stack", stackName)
             addProperty("auto_route", true)
-            addProperty("strict_route", false)
+            addProperty("strict_route", true)
         }
         inbounds.add(tun)
         root.add("inbounds", inbounds)
 
         // 4. Outbounds
         val outbounds = JsonArray()
-        outbounds.add(buildNodeOutbound(node, core))
+        if (node.type == NodeType.WIREGUARD) {
+            val wg = requireNotNull(node.wireguard)
+            val peer = mutableMapOf<String,Any>("address" to node.address, "port" to node.port,
+                "public_key" to wg.peerPublicKey, "allowed_ips" to listOf("0.0.0.0/0", "::/0"))
+            wg.preSharedKey?.let { peer["pre_shared_key"] = it }
+            root.add("endpoints", gson.toJsonTree(listOf(mapOf("type" to "wireguard",
+                "tag" to "proxy", "system" to false, "address" to wg.localAddress, "private_key" to wg.privateKey,
+                "mtu" to wg.mtu, "peers" to listOf(peer)))))
+        } else outbounds.add(buildNodeOutbound(node, core))
 
         // Direct outbound
         outbounds.add(JsonObject().apply {
@@ -93,11 +101,6 @@ class ConfigGenerator {
             addProperty("tag", "direct")
         })
 
-        // Block outbound
-        outbounds.add(JsonObject().apply {
-            addProperty("type", "block")
-            addProperty("tag", "block")
-        })
         root.add("outbounds", outbounds)
 
         // 5. Route
@@ -193,45 +196,9 @@ class ConfigGenerator {
         return gson.toJson(root)
     }
 
-    private fun JsonObject.defaultDns(node: Node, core: CoreConfig, hasGeosite: Boolean) {
+    private fun JsonObject.defaultDns(core: CoreConfig, hasGeosite: Boolean) {
+        addProperty("reverse_mapping", true)
         val dnsRules = JsonArray()
-
-        // 2ip.ru -> dns-remote (so user sees their proxy IP on 2ip.ru)
-        dnsRules.add(JsonObject().apply {
-            val domains = JsonArray().apply { add("2ip.ru") }
-            add("domain_suffix", domains)
-            addProperty("server", "dns-remote")
-        })
-
-        // Push notifications -> dns-direct
-        dnsRules.add(JsonObject().apply {
-            val domains = JsonArray().apply {
-                add("mtalk.google.com")
-                add("push.apple.com")
-                add("api.push.apple.com")
-            }
-            add("domain_suffix", domains)
-            addProperty("server", "dns-direct")
-        })
-
-        // Rule 0: VPN server address → dns-direct to break the chicken-and-egg loop.
-        // Only needed if address is a hostname (not an IP — IPs don't need DNS resolution).
-        val isIpAddress = node.address.matches(Regex("^\\d{1,3}(\\.\\d{1,3}){3}$"))
-        if (node.address.isNotBlank() && !isIpAddress) {
-            dnsRules.add(JsonObject().apply {
-                val domains = JsonArray().apply {
-                    // Always add the exact server address
-                    add(node.address)
-                    // Also add its parent domain (e.g. rutrust.org for se.rutrust.org)
-                    val parts = node.address.split(".")
-                    if (parts.size >= 2) {
-                        add(parts.takeLast(2).joinToString("."))
-                    }
-                }
-                add("domain", domains)
-                addProperty("server", "dns-direct")
-            })
-        }
 
         if (hasGeosite) {
             dnsRules.add(JsonObject().apply {
@@ -271,31 +238,7 @@ class ConfigGenerator {
     }
 
     private fun JsonObject.defaultRoutes(rules: JsonArray, core: CoreConfig, hasGeoip: Boolean, hasGeosite: Boolean) {
-        // BitTorrent direct (per provider config)
-        rules.add(JsonObject().apply {
-            addProperty("protocol", "bittorrent")
-            addProperty("outbound", "direct")
-        })
-
-        // 2ip.ru -> proxy (per provider config, so IP check shows VPN)
-        rules.add(JsonObject().apply {
-            val domains = JsonArray().apply { add("2ip.ru") }
-            add("domain_suffix", domains)
-            addProperty("outbound", "proxy")
-        })
-
-        // Push notifications direct (per provider config: mtalk, push.apple)
-        rules.add(JsonObject().apply {
-            val domains = JsonArray().apply {
-                add("mtalk.google.com")
-                add("push.apple.com")
-                add("api.push.apple.com")
-            }
-            add("domain_suffix", domains)
-            addProperty("outbound", "direct")
-        })
-
-        // Bypass private IPs
+        // Private addresses stay on the local network.
         rules.add(JsonObject().apply {
             addProperty("ip_is_private", true)
             addProperty("outbound", "direct")
@@ -414,24 +357,7 @@ class ConfigGenerator {
                 }
                 obj.add("tls", tls)
             }
-            NodeType.WIREGUARD -> {
-                val wg = node.wireguard ?: throw IllegalArgumentException("Missing Wireguard config")
-                obj.addProperty("type", "wireguard")
-                obj.addProperty("server", node.address)
-                obj.addProperty("server_port", node.port)
-                val localAddr = JsonArray()
-                wg.localAddress.forEach { localAddr.add(it) }
-                obj.add("local_address", localAddr)
-                obj.addProperty("private_key", wg.privateKey)
-                obj.addProperty("peer_public_key", wg.peerPublicKey)
-                if (!wg.preSharedKey.isNullOrBlank()) {
-                    obj.addProperty("pre_shared_key", wg.preSharedKey)
-                }
-                obj.addProperty("mtu", wg.mtu)
-            }
-            else -> {
-                obj.addProperty("type", "direct")
-            }
+            else -> error("Неподдерживаемый тип сервера")
         }
         return obj
     }

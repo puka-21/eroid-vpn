@@ -9,9 +9,8 @@ import org.junit.Test
 class TransferTest {
     private val link = "https://example.org/profile?token=example"
     private val settings = AppSettings(
-        customHwid = "original-device",
         theme = AppTheme.OLED,
-        subscriptions = listOf(SubscriptionProfile(link)),
+        subscriptions = listOf(SubscriptionProfile(link, hwid = "original-device")),
         core = CoreConfig(
             traffic = Traffic(TrafficMode.APPS, listOf("org.example.client"), listOf("example.org")),
             mtu = 1400
@@ -27,10 +26,10 @@ class TransferTest {
 
     @Test fun restoreKeepsLocalIdentityAndDoesNotDuplicateSubscriptions() {
         val data = SettingsTransfer.parse(SettingsTransfer.export(settings, true))
-        val restored = data.restore(AppSettings(customHwid = "current-device"))
-        assertEquals("current-device", restored.customHwid)
+        val restored = data.restore(AppSettings())
+        assertNull(restored.subscriptions.single().hwid)
         assertEquals(settings.core, restored.core)
-        assertEquals(settings.subscriptions, data.restore(restored).subscriptions)
+        assertEquals(restored.subscriptions, data.restore(restored).subscriptions)
     }
 
     @Test fun windowsProgramRulesAreNotAppliedToAndroid() {
@@ -44,6 +43,15 @@ class TransferTest {
         assertEquals(local.core.traffic.apps, result.core.traffic.apps)
         assertEquals(TrafficMode.ALL, result.core.traffic.mode)
         assertEquals(listOf("example.org"), result.core.traffic.sites)
+    }
+
+    @Test fun noDeviceHeadersByDefault() {
+        val client = com.eroid.vpn.core.SubscriptionFetcher()
+        val request = client.request(link, null)
+        assertEquals(setOf("User-Agent"), request.headers.names())
+        assertEquals("manual-id",client.request(link,"manual-id").header("X-HWID"))
+        assertTrue(runCatching { client.request("http://example.org","manual") }.isFailure)
+        assertTrue(runCatching { client.request(link, "bad\r\nheader") }.isFailure)
     }
 
     @Test fun rejectUntrustedInput() {

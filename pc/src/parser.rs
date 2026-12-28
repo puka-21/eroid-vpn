@@ -1,7 +1,10 @@
-use std::collections::HashMap;
-use base64::{engine::general_purpose::{STANDARD, URL_SAFE}, Engine as _};
-use url::Url;
 use crate::types::{Node, NodeType};
+use base64::{
+    engine::general_purpose::{STANDARD, URL_SAFE},
+    Engine as _,
+};
+use std::collections::HashMap;
+use url::Url;
 
 pub fn safe_b64decode(input: &str) -> Option<String> {
     let clean = input.trim().replace('\r', "").replace('\n', "");
@@ -31,7 +34,10 @@ pub fn parse_vless(raw: &str) -> Option<Node> {
     let uuid = parsed.username().to_string();
     let host = parsed.host_str()?.to_string();
     let port = parsed.port().unwrap_or(443);
-    let tag = parsed.fragment().map(|f| urlencoding_decode(f)).unwrap_or_else(|| format!("VLESS-{host}:{port}"));
+    let tag = parsed
+        .fragment()
+        .map(|f| urlencoding_decode(f))
+        .unwrap_or_else(|| format!("VLESS-{host}:{port}"));
 
     // Filter out dummy/stub provider warning nodes (e.g. 0.0.0.0:1)
     if host == "0.0.0.0" || uuid == "00000000-0000-0000-0000-000000000000" {
@@ -39,14 +45,32 @@ pub fn parse_vless(raw: &str) -> Option<Node> {
     }
 
     let params: HashMap<String, String> = parsed.query_pairs().into_owned().collect();
-    let sec = params.get("security").map(|s| s.as_str()).unwrap_or("none").to_lowercase();
+    let sec = params
+        .get("security")
+        .map(|s| s.as_str())
+        .unwrap_or("none")
+        .to_lowercase();
     let flow = params.get("flow").cloned().unwrap_or_default();
-    let sni = params.get("sni").or_else(|| params.get("peer")).cloned().unwrap_or_else(|| host.clone());
-    let fp = params.get("fp").cloned().unwrap_or_else(|| "chrome".to_string());
+    let sni = params
+        .get("sni")
+        .or_else(|| params.get("peer"))
+        .cloned()
+        .unwrap_or_else(|| host.clone());
+    let fp = params
+        .get("fp")
+        .cloned()
+        .unwrap_or_else(|| "chrome".to_string());
     let pbk = params.get("pbk").cloned().unwrap_or_default();
     let sid = params.get("sid").cloned().unwrap_or_default();
-    let net = params.get("type").map(|s| s.as_str()).unwrap_or("tcp").to_lowercase();
-    let path = params.get("path").cloned().unwrap_or_else(|| "/".to_string());
+    let net = params
+        .get("type")
+        .map(|s| s.as_str())
+        .unwrap_or("tcp")
+        .to_lowercase();
+    let path = params
+        .get("path")
+        .cloned()
+        .unwrap_or_else(|| "/".to_string());
 
     let mut outbound = serde_json::json!({
         "type": "vless",
@@ -94,7 +118,11 @@ pub fn parse_vless(raw: &str) -> Option<Node> {
     Some(Node {
         name: tag.clone(),
         node_type: NodeType::Outbound,
-        protocol: if is_reality { "VLESS-Reality".to_string() } else { "VLESS".to_string() },
+        protocol: if is_reality {
+            "VLESS-Reality".to_string()
+        } else {
+            "VLESS".to_string()
+        },
         config: outbound,
         address: host,
         port,
@@ -111,14 +139,21 @@ pub fn parse_trojan(raw: &str) -> Option<Node> {
     let password = parsed.username().to_string();
     let host = parsed.host_str()?.to_string();
     let port = parsed.port().unwrap_or(443);
-    let tag = parsed.fragment().map(|f| urlencoding_decode(f)).unwrap_or_else(|| format!("Trojan-{host}:{port}"));
+    let tag = parsed
+        .fragment()
+        .map(|f| urlencoding_decode(f))
+        .unwrap_or_else(|| format!("Trojan-{host}:{port}"));
 
     if host == "0.0.0.0" {
         return None;
     }
 
     let params: HashMap<String, String> = parsed.query_pairs().into_owned().collect();
-    let sni = params.get("sni").or_else(|| params.get("peer")).cloned().unwrap_or_else(|| host.clone());
+    let sni = params
+        .get("sni")
+        .or_else(|| params.get("peer"))
+        .cloned()
+        .unwrap_or_else(|| host.clone());
 
     let outbound = serde_json::json!({
         "type": "trojan",
@@ -177,7 +212,11 @@ pub fn parse_shadowsocks(raw: &str) -> Option<Node> {
         return None;
     };
 
-    let final_tag = if tag.is_empty() { format!("SS-{host}:{port}") } else { tag };
+    let final_tag = if tag.is_empty() {
+        format!("SS-{host}:{port}")
+    } else {
+        tag
+    };
 
     let outbound = serde_json::json!({
         "type": "shadowsocks",
@@ -209,17 +248,35 @@ pub fn parse_wireguard_or_awg(raw: &str) -> Option<Node> {
     let private_key = parsed.username().to_string();
     let host = parsed.host_str()?.to_string();
     let port = parsed.port().unwrap_or(51820);
-    let tag = parsed.fragment().map(|f| urlencoding_decode(f)).unwrap_or_else(|| format!("WG-{host}:{port}"));
+    let tag = parsed
+        .fragment()
+        .map(|f| urlencoding_decode(f))
+        .unwrap_or_else(|| format!("WG-{host}:{port}"));
 
     if host == "0.0.0.0" {
         return None;
     }
 
     let params: HashMap<String, String> = parsed.query_pairs().into_owned().collect();
-    let public_key = params.get("publickey").or_else(|| params.get("peer_public_key")).or_else(|| params.get("pubkey")).cloned().unwrap_or_default();
-    let preshared_key = params.get("presharedkey").or_else(|| params.get("psk")).cloned();
-    let address = params.get("address").or_else(|| params.get("ip")).cloned().unwrap_or_else(|| "10.0.0.2/32".to_string());
-    let mtu: u32 = params.get("mtu").and_then(|m| m.parse().ok()).unwrap_or(1420);
+    let public_key = params
+        .get("publickey")
+        .or_else(|| params.get("peer_public_key"))
+        .or_else(|| params.get("pubkey"))
+        .cloned()
+        .unwrap_or_default();
+    let preshared_key = params
+        .get("presharedkey")
+        .or_else(|| params.get("psk"))
+        .cloned();
+    let address = params
+        .get("address")
+        .or_else(|| params.get("ip"))
+        .cloned()
+        .unwrap_or_else(|| "10.0.0.2/32".to_string());
+    let mtu: u32 = params
+        .get("mtu")
+        .and_then(|m| m.parse().ok())
+        .unwrap_or(1420);
 
     let is_amnezia = scheme == "awg" || params.contains_key("jc") || params.contains_key("jmin");
 
@@ -257,7 +314,11 @@ pub fn parse_wireguard_or_awg(raw: &str) -> Option<Node> {
     Some(Node {
         name: tag,
         node_type: NodeType::Endpoint,
-        protocol: if is_amnezia { "AmneziaWG".to_string() } else { "WireGuard".to_string() },
+        protocol: if is_amnezia {
+            "AmneziaWG".to_string()
+        } else {
+            "WireGuard".to_string()
+        },
         config: endpoint,
         address: host,
         port,
@@ -286,21 +347,68 @@ pub struct SubscriptionResult {
     pub max_devices_reached: bool,
 }
 
+pub fn valid_hwid(value: &str) -> bool {
+    value.len() <= 128
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.:".contains(&c))
+}
+
+fn subscription_request(input: &str, hwid: &str) -> Result<ureq::Request, String> {
+    let url = Url::parse(input).map_err(|_| "Проверьте ссылку")?;
+    if url.scheme() != "https"
+        || !url.has_host()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || input.len() > 16384
+        || input.chars().any(|c| c.is_whitespace() || c.is_control())
+        || !valid_hwid(hwid)
+    {
+        return Err("Нужна HTTPS-подписка без логина и пароля в адресе и корректный HWID.".into());
+    }
+    let req = ureq::AgentBuilder::new()
+        .redirects(0)
+        .build()
+        .get(url.as_str())
+        .set("User-Agent", "EROID-VPN/1.4")
+        .timeout(std::time::Duration::from_secs(20));
+    Ok(if hwid.is_empty() {
+        req
+    } else {
+        req.set("X-HWID", hwid)
+    })
+}
+
 pub fn fetch_and_parse_subscription(input: &str, hwid: &str) -> Result<SubscriptionResult, String> {
+    if input.len() > 2_097_152 {
+        return Err("Подписка превышает 2 МиБ".into());
+    }
+    let mut result = parse_subscription(input, hwid)?;
+    result.nodes.retain(crate::generator::supported_node);
+    result.nodes.truncate(512);
+    if result.nodes.is_empty() {
+        return Err("Нет защищённых серверов. Для VLESS требуется TLS или Reality.".into());
+    }
+    Ok(result)
+}
+
+fn parse_subscription(input: &str, hwid: &str) -> Result<SubscriptionResult, String> {
     let mut announce = None;
     let mut max_devices_reached = false;
 
     let content = if input.starts_with("http://") || input.starts_with("https://") {
-        let resp = ureq::get(input)
-            .set("User-Agent", "INCY/4.0.1 (Windows NT 10.0; Win64; x64)")
-            .set("x-hwid", hwid)
-            .set("x-device-os", "Windows")
-            .set("x-device-model", "PC")
-            .set("x-ver-os", "10.0.19045")
-            .timeout(std::time::Duration::from_secs(15))
+        use std::io::Read;
+        let resp = subscription_request(input, hwid)?
             .call()
-            .map_err(|e| format!("HTTP request failed: {e}"))?;
-
+            .map_err(|e| match e {
+                ureq::Error::Status(code, _) => format!("Провайдер вернул HTTP {code}"),
+                _ => "Не удалось загрузить подписку по HTTPS".to_owned(),
+            })?;
+        if !(200..300).contains(&resp.status()) {
+            return Err(
+                "Перенаправление запрещено. Используйте конечный HTTPS-адрес подписки.".into(),
+            );
+        }
         if let Some(ann) = resp.header("announce") {
             if let Some(stripped) = ann.strip_prefix("base64:") {
                 if let Some(decoded) = safe_b64decode(stripped) {
@@ -317,14 +425,22 @@ pub fn fetch_and_parse_subscription(input: &str, hwid: &str) -> Result<Subscript
             }
         }
 
-        resp.into_string().map_err(|e| format!("Failed to read response body: {e}"))?
+        let mut data = String::new();
+        resp.into_reader()
+            .take(2_097_153)
+            .read_to_string(&mut data)
+            .map_err(|_| "Ошибка чтения подписки")?;
+        if data.len() > 2_097_152 {
+            return Err("Подписка превышает 2 МиБ".into());
+        }
+        data
     } else {
         input.to_string()
     };
 
     let mut nodes = Vec::new();
 
-    // 0. Try Remnawave / INCY / Happ JSON config array
+    // 0. Try a JSON subscription with outbound definitions
     if content.trim().starts_with('[') {
         let json_nodes = parse_remnawave_json(&content);
         if !json_nodes.is_empty() {
@@ -341,17 +457,37 @@ pub fn fetch_and_parse_subscription(input: &str, hwid: &str) -> Result<Subscript
         if let Ok(yaml_val) = serde_yaml::from_str::<serde_yaml::Value>(&content) {
             if let Some(proxies) = yaml_val.get("proxies").and_then(|p| p.as_sequence()) {
                 for p in proxies {
-                    let p_type = p.get("type").and_then(|t| t.as_str()).unwrap_or("").to_lowercase();
-                    let name = p.get("name").and_then(|n| n.as_str()).unwrap_or("Proxy").to_string();
-                    let server = p.get("server").and_then(|s| s.as_str()).unwrap_or("").to_string();
-                    let port = p.get("port").and_then(|pt| pt.as_u64()).unwrap_or(443) as u16;
+                    let p_type = p
+                        .get("type")
+                        .and_then(|t| t.as_str())
+                        .unwrap_or("")
+                        .to_lowercase();
+                    let name = p
+                        .get("name")
+                        .and_then(|n| n.as_str())
+                        .unwrap_or("Proxy")
+                        .to_string();
+                    let server = p
+                        .get("server")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let Ok(port) =
+                        u16::try_from(p.get("port").and_then(|pt| pt.as_u64()).unwrap_or(443))
+                    else {
+                        continue;
+                    };
 
                     if server == "0.0.0.0" {
                         continue;
                     }
 
                     if p_type == "vless" {
-                        let uuid = p.get("uuid").and_then(|u| u.as_str()).unwrap_or("").to_string();
+                        let uuid = p
+                            .get("uuid")
+                            .and_then(|u| u.as_str())
+                            .unwrap_or("")
+                            .to_string();
                         let reality = p.get("reality-opts");
                         let mut outbound = serde_json::json!({
                             "type": "vless",
@@ -363,7 +499,10 @@ pub fn fetch_and_parse_subscription(input: &str, hwid: &str) -> Result<Subscript
                         let mut is_reality = false;
                         if let Some(ropts) = reality {
                             is_reality = true;
-                            let pbk = ropts.get("public-key").and_then(|k| k.as_str()).unwrap_or("");
+                            let pbk = ropts
+                                .get("public-key")
+                                .and_then(|k| k.as_str())
+                                .unwrap_or("");
                             let sid = ropts.get("short-id").and_then(|k| k.as_str()).unwrap_or("");
                             outbound["tls"] = serde_json::json!({
                                 "enabled": true,
@@ -379,10 +518,17 @@ pub fn fetch_and_parse_subscription(input: &str, hwid: &str) -> Result<Subscript
                                 }
                             });
                         }
+                        if !is_reality && p.get("tls").and_then(|v| v.as_bool()) == Some(true) {
+                            outbound["tls"] = serde_json::json!({"enabled":true,"server_name":p.get("servername").and_then(|v|v.as_str()).unwrap_or(&server)});
+                        }
                         nodes.push(Node {
                             name,
                             node_type: NodeType::Outbound,
-                            protocol: if is_reality { "VLESS-Reality".to_string() } else { "VLESS".to_string() },
+                            protocol: if is_reality {
+                                "VLESS-Reality".to_string()
+                            } else {
+                                "VLESS".to_string()
+                            },
                             config: outbound,
                             address: server,
                             port,
@@ -391,7 +537,11 @@ pub fn fetch_and_parse_subscription(input: &str, hwid: &str) -> Result<Subscript
                     }
                 }
                 if !nodes.is_empty() {
-                    return Ok(SubscriptionResult { nodes, announce, max_devices_reached });
+                    return Ok(SubscriptionResult {
+                        nodes,
+                        announce,
+                        max_devices_reached,
+                    });
                 }
             }
         }
@@ -415,7 +565,10 @@ pub fn fetch_and_parse_subscription(input: &str, hwid: &str) -> Result<Subscript
         max_devices_reached = true;
     }
 
-    for line in text_to_parse.lines() {
+    for line in text_to_parse.lines().take(4096) {
+        if line.len() > 16384 {
+            continue;
+        }
         if let Some(node) = parse_link(line) {
             nodes.push(node);
         }
@@ -423,24 +576,18 @@ pub fn fetch_and_parse_subscription(input: &str, hwid: &str) -> Result<Subscript
 
     if nodes.is_empty() {
         if max_devices_reached {
-            let details = announce.unwrap_or_else(|| {
-                "⚠️ Вы достигли максимального количества устройств на этой подписке (лимит 1/1)!".to_string()
-            });
-            Err(format!(
-                "Достигнут лимит устройств (1/1) у вашего провайдера!\n\
-                 {details}\n\n\
-                 Как исправить:\n\
-                 1. Перейдите в Telegram-бота провайдера: @ruvpn (или @ruvpnhelpbot)\n\
-                 2. Нажмите кнопку «Сбросить устройства» (или «Отвязать устройства»)\n\
-                 3. Вернитесь сюда и нажмите «Обновить серверы» — подписка привяжется к этому ПК!"
-            ))
+            Err("Провайдер сообщил о лимите устройств. Обратитесь к нему для уточнения.".to_owned())
         } else if text_to_parse.contains("Приложение не подходит") {
-            Err("Провайдер требует эмуляцию клиента Happ или Incy. Проверьте заголовки User-Agent.".to_string())
+            Err("Провайдер не поддерживает этот клиент.".to_string())
         } else {
             Err("Сервер не вернул доступных узлов для подключения. Проверьте правильность ссылки на подписку.".to_string())
         }
     } else {
-        Ok(SubscriptionResult { nodes, announce, max_devices_reached })
+        Ok(SubscriptionResult {
+            nodes,
+            announce,
+            max_devices_reached,
+        })
     }
 }
 
@@ -464,32 +611,77 @@ pub fn parse_remnawave_json(content: &str) -> Vec<Node> {
     };
 
     for item in items {
-        let remarks = item.get("remarks").and_then(|r| r.as_str()).unwrap_or("Proxy").to_string();
+        let remarks = item
+            .get("remarks")
+            .and_then(|r| r.as_str())
+            .unwrap_or("Proxy")
+            .to_string();
         let outbounds = match item.get("outbounds").and_then(|o| o.as_array()) {
             Some(obs) => obs,
             None => continue,
         };
 
         for ob in outbounds {
-            let proto = ob.get("protocol").or_else(|| ob.get("type")).and_then(|p| p.as_str()).unwrap_or("").to_lowercase();
+            let proto = ob
+                .get("protocol")
+                .or_else(|| ob.get("type"))
+                .and_then(|p| p.as_str())
+                .unwrap_or("")
+                .to_lowercase();
             if proto == "vless" {
                 let mut server = String::new();
                 let mut port = 443u16;
                 let mut uuid = String::new();
                 let mut flow = String::new();
 
-                if let Some(vnext) = ob.get("settings").and_then(|s| s.get("vnext")).and_then(|v| v.as_array()).and_then(|a| a.first()) {
-                    server = vnext.get("address").and_then(|a| a.as_str()).unwrap_or("").to_string();
-                    port = vnext.get("port").and_then(|p| p.as_u64()).unwrap_or(443) as u16;
-                    if let Some(user) = vnext.get("users").and_then(|u| u.as_array()).and_then(|a| a.first()) {
-                        uuid = user.get("id").and_then(|i| i.as_str()).unwrap_or("").to_string();
-                        flow = user.get("flow").and_then(|f| f.as_str()).unwrap_or("").to_string();
+                if let Some(vnext) = ob
+                    .get("settings")
+                    .and_then(|s| s.get("vnext"))
+                    .and_then(|v| v.as_array())
+                    .and_then(|a| a.first())
+                {
+                    server = vnext
+                        .get("address")
+                        .and_then(|a| a.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    port = u16::try_from(vnext.get("port").and_then(|p| p.as_u64()).unwrap_or(443))
+                        .unwrap_or(0);
+                    if let Some(user) = vnext
+                        .get("users")
+                        .and_then(|u| u.as_array())
+                        .and_then(|a| a.first())
+                    {
+                        uuid = user
+                            .get("id")
+                            .and_then(|i| i.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        flow = user
+                            .get("flow")
+                            .and_then(|f| f.as_str())
+                            .unwrap_or("")
+                            .to_string();
                     }
                 } else if let Some(srv) = ob.get("server").and_then(|s| s.as_str()) {
                     server = srv.to_string();
-                    port = ob.get("server_port").or_else(|| ob.get("port")).and_then(|p| p.as_u64()).unwrap_or(443) as u16;
-                    uuid = ob.get("uuid").and_then(|u| u.as_str()).unwrap_or("").to_string();
-                    flow = ob.get("flow").and_then(|f| f.as_str()).unwrap_or("").to_string();
+                    port = u16::try_from(
+                        ob.get("server_port")
+                            .or_else(|| ob.get("port"))
+                            .and_then(|p| p.as_u64())
+                            .unwrap_or(443),
+                    )
+                    .unwrap_or(0);
+                    uuid = ob
+                        .get("uuid")
+                        .and_then(|u| u.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    flow = ob
+                        .get("flow")
+                        .and_then(|f| f.as_str())
+                        .unwrap_or("")
+                        .to_string();
                 }
 
                 if server.is_empty() || server == "0.0.0.0" {
@@ -509,16 +701,36 @@ pub fn parse_remnawave_json(content: &str) -> Vec<Node> {
                 }
 
                 let stream = ob.get("streamSettings");
-                let security = stream.and_then(|s| s.get("security")).and_then(|sec| sec.as_str()).unwrap_or("none").to_lowercase();
+                let security = stream
+                    .and_then(|s| s.get("security"))
+                    .and_then(|sec| sec.as_str())
+                    .unwrap_or(if ob["tls"]["enabled"] == true {
+                        "tls"
+                    } else {
+                        "none"
+                    })
+                    .to_lowercase();
                 let mut is_reality = false;
 
                 if security == "reality" {
                     is_reality = true;
                     let reality = stream.and_then(|s| s.get("realitySettings"));
-                    let server_name = reality.and_then(|r| r.get("serverName")).and_then(|s| s.as_str()).unwrap_or(&server);
-                    let public_key = reality.and_then(|r| r.get("publicKey")).and_then(|k| k.as_str()).unwrap_or("");
-                    let short_id = reality.and_then(|r| r.get("shortId")).and_then(|s| s.as_str()).unwrap_or("");
-                    let fingerprint = reality.and_then(|r| r.get("fingerprint")).and_then(|f| f.as_str()).unwrap_or("chrome");
+                    let server_name = reality
+                        .and_then(|r| r.get("serverName"))
+                        .and_then(|s| s.as_str())
+                        .unwrap_or(&server);
+                    let public_key = reality
+                        .and_then(|r| r.get("publicKey"))
+                        .and_then(|k| k.as_str())
+                        .unwrap_or("");
+                    let short_id = reality
+                        .and_then(|r| r.get("shortId"))
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("");
+                    let fingerprint = reality
+                        .and_then(|r| r.get("fingerprint"))
+                        .and_then(|f| f.as_str())
+                        .unwrap_or("chrome");
 
                     outbound["tls"] = serde_json::json!({
                         "enabled": true,
@@ -534,9 +746,17 @@ pub fn parse_remnawave_json(content: &str) -> Vec<Node> {
                         }
                     });
                 } else if security == "tls" {
-                    let tls_settings = stream.and_then(|s| s.get("tlsSettings"));
-                    let server_name = tls_settings.and_then(|t| t.get("serverName")).and_then(|s| s.as_str()).unwrap_or(&server);
-                    let fingerprint = tls_settings.and_then(|t| t.get("fingerprint")).and_then(|f| f.as_str()).unwrap_or("chrome");
+                    let tls_settings = stream
+                        .and_then(|s| s.get("tlsSettings"))
+                        .or_else(|| ob.get("tls"));
+                    let server_name = tls_settings
+                        .and_then(|t| t.get("serverName").or_else(|| t.get("server_name")))
+                        .and_then(|s| s.as_str())
+                        .unwrap_or(&server);
+                    let fingerprint = tls_settings
+                        .and_then(|t| t.get("fingerprint"))
+                        .and_then(|f| f.as_str())
+                        .unwrap_or("chrome");
                     outbound["tls"] = serde_json::json!({
                         "enabled": true,
                         "server_name": server_name,
@@ -550,7 +770,11 @@ pub fn parse_remnawave_json(content: &str) -> Vec<Node> {
                 nodes.push(Node {
                     name: remarks.clone(),
                     node_type: NodeType::Outbound,
-                    protocol: if is_reality { "VLESS-Reality".to_string() } else { "VLESS".to_string() },
+                    protocol: if is_reality {
+                        "VLESS-Reality".to_string()
+                    } else {
+                        "VLESS".to_string()
+                    },
                     config: outbound,
                     address: server,
                     port,
@@ -561,4 +785,22 @@ pub fn parse_remnawave_json(content: &str) -> Vec<Node> {
         }
     }
     nodes
+}
+
+#[cfg(test)]
+mod privacy_tests {
+    use super::*;
+    #[test]
+    fn provider_receives_only_explicit_id() {
+        let req = subscription_request("https://example.org/demo", "").unwrap();
+        assert!(req.header("X-HWID").is_none());
+        assert!(req.header("X-Device-OS").is_none());
+        assert_eq!(
+            subscription_request("https://example.org/demo", "manual-id")
+                .unwrap()
+                .header("X-HWID"),
+            Some("manual-id")
+        );
+        assert!(subscription_request("https://example.org/demo", "injected\r\nheader").is_err());
+    }
 }

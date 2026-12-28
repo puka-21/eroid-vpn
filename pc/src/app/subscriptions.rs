@@ -6,6 +6,7 @@ impl Subscription {
     fn new(url: String, node_count: usize) -> Self {
         Self {
             url,
+            hwid: String::new(),
             node_count,
             error: None,
             announce: None,
@@ -58,6 +59,7 @@ impl AppSettings {
     }
 
     pub(super) fn add_sources(&mut self, input: &str) -> Range<usize> {
+        // Subscription identifiers never carry over to a new source.
         let start = self.subscriptions.len();
         let input = input.trim();
         // Keep pasted JSON and Clash profiles intact.
@@ -147,7 +149,9 @@ impl AppSettings {
             Ok(data) => {
                 self.replace_nodes(i, data.nodes);
                 self.subscriptions[i].announce = data.announce;
-                self.subscriptions[i].error = None;
+                self.subscriptions[i].error = data
+                    .max_devices_reached
+                    .then(|| "Провайдер сообщил о лимите устройств.".to_string());
             }
             Err(error) => {
                 // ureq errors may include the full private subscription URL.
@@ -193,7 +197,7 @@ impl VpnApp {
             }
             sub.loading = true;
             sub.error = None;
-            jobs.push((i, sub.url.clone()));
+            jobs.push((i, sub.url.clone(), sub.hwid.clone()));
         }
         if jobs.is_empty() {
             return;
@@ -203,7 +207,6 @@ impl VpnApp {
         self.error_banner = None;
         let (tx, rx) = channel();
         self.subs.downloads = Some(rx);
-        let hwid = self.settings.hwid.trim().to_owned();
         // A slow provider must not block the other subscriptions or the UI.
         let workers = jobs.len().min(4);
         let queue = std::sync::Mutex::new(jobs.into_iter());
@@ -211,7 +214,7 @@ impl VpnApp {
             thread::scope(|scope| {
                 for _ in 0..workers {
                     scope.spawn(|| loop {
-                        let Some((i, url)) = queue.lock().unwrap().next() else {
+                        let Some((i, url, hwid)) = queue.lock().unwrap().next() else {
                             break;
                         };
                         if tx
@@ -310,7 +313,7 @@ impl VpnApp {
             ui.set_width(ui.available_width());
             ui.label(title("Добавить подписки", 16.));
             ui.label(
-                RichText::new("Вставьте одну или несколько ссылок, каждую с новой строки.")
+                RichText::new("HTTPS-подписки или защищённые профили, каждый с новой строки. Для VLESS нужен TLS или Reality.")
                     .color(c.text_secondary),
             );
             egui::ScrollArea::vertical()
@@ -333,6 +336,10 @@ impl VpnApp {
                     )
                     .clicked()
                 {
+                    if self.subs.input.len() > 2_097_152 || self.subs.input.lines().count() > 4096 {
+                        self.subs.message = Some("Слишком большой список".into());
+                        return;
+                    }
                     let added = self.settings.add_sources(&self.subs.input);
                     if added.is_empty() {
                         self.subs.message = Some("Эти подписки уже есть в списке.".into());
@@ -364,10 +371,26 @@ impl VpnApp {
         });
         let mut refresh = None;
         let mut remove = None;
-        for (i, sub) in self.settings.subscriptions.iter().enumerate() {
+        let mut changed_id = false;
+        for (i, sub) in self.settings.subscriptions.iter_mut().enumerate() {
             panel(c, 16.).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(title(sub.label(i), 16.));
+                if sub.url.starts_with("https://") {
+                    ui.label(RichText::new("HWID нужен только для привязки у провайдера. Если заполнить поле, значение уйдёт в X-HWID при обновлении этой подписки. Пустое поле отключает отправку.").color(c.text_secondary));
+                    ui.horizontal_wrapped(|ui| {
+                        let mut value = sub.hwid.clone();
+                        if ui.add_enabled(!busy,egui::TextEdit::singleline(&mut value).hint_text("HWID (необязательно)").password(true)).changed()
+                            && crate::parser::valid_hwid(&value) {
+                            sub.hwid = value;
+                            changed_id = true;
+                        }
+                        if !sub.hwid.is_empty() && ui.add_enabled(!busy,egui::Button::new("Отключить отправку HWID")).clicked() {
+                            sub.hwid.clear();
+                            changed_id = true;
+                        }
+                    });
+                }
                 if sub.loading {
                     ui.colored_label(c.accent, "Загрузка…");
                 }
@@ -378,9 +401,6 @@ impl VpnApp {
                             c.text_secondary,
                             "Оставлены серверы с последнего успешного обновления.",
                         );
-                    }
-                    if msg.contains("@ruvpn") {
-                        ui.hyperlink_to("Открыть бота @ruvpn", "https://t.me/ruvpn");
                     }
                 } else if let Some(ann) = &sub.announce {
                     ui.colored_label(c.text_secondary, ann);
@@ -433,6 +453,9 @@ impl VpnApp {
                     }
                 });
             });
+        }
+        if changed_id {
+            self.save_settings();
         }
         if let Some(i) = refresh {
             self.subs.message = None;

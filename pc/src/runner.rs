@@ -1,12 +1,13 @@
-use std::io::{BufRead, BufReader};
+mod guard;
+use std::cell::{Cell, RefCell};
+use std::io::Write;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
 use std::thread;
 
-use crate::sysproxy::{disable_system_proxy, enable_system_proxy};
+use crate::sysproxy::ProxyGuard;
 use crate::types::RunMode;
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -31,128 +32,220 @@ pub fn is_admin() -> bool {
 pub fn restart_as_admin() {
     if let Ok(exe) = std::env::current_exe() {
         use std::os::windows::ffi::OsStrExt;
-        let op: Vec<u16> = std::ffi::OsStr::new("runas").encode_wide().chain(std::iter::once(0)).collect();
-        let file: Vec<u16> = exe.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let op: Vec<u16> = std::ffi::OsStr::new("runas")
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let file: Vec<u16> = exe
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
         let tray: Vec<u16> = "--tray\0".encode_utf16().collect();
-        let args = if std::env::args_os().any(|s| s == "--tray") { tray.as_ptr() } else { std::ptr::null() };
+        let args = if std::env::args_os().any(|s| s == "--tray") {
+            tray.as_ptr()
+        } else {
+            std::ptr::null()
+        };
         unsafe {
-            ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), file.as_ptr(), args, std::ptr::null(), 1);
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                op.as_ptr(),
+                file.as_ptr(),
+                args,
+                std::ptr::null(),
+                1,
+            );
         }
         std::process::exit(0);
     }
 }
 
+struct Engine {
+    child: Child,
+    _proxy: Option<ProxyGuard>,
+    _directory: tempfile::TempDir,
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+// Pass the configuration through an anonymous pipe. Neither the command
+// line nor a runtime file contains credentials.
+fn spawn(
+    dir: &tempfile::TempDir,
+    action: &str,
+    config: &serde_json::Value,
+) -> Result<Child, String> {
+    let mut child = Command::new(dir.path().join("sing-box.exe"))
+        .args([action, "-c", "stdin"])
+        .current_dir(dir.path())
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "Не удалось запустить ядро")?;
+    let bytes = config.to_string();
+    let sent = child
+        .stdin
+        .take()
+        .is_some_and(|mut pipe| pipe.write_all(bytes.as_bytes()).is_ok());
+    if !sent {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("Ошибка передачи настроек ядру".into());
+    }
+    Ok(child)
+}
+
+pub fn check(config: &serde_json::Value) -> Result<(), String> {
+    let dir = crate::embed::extract_core()?;
+    if spawn(&dir, "check", config)?
+        .wait()
+        .is_ok_and(|status| status.success())
+    {
+        Ok(())
+    } else {
+        Err("Ядро отклонило конфигурацию. Проверьте профиль и параметры сети.".into())
+    }
+}
+
 pub struct SingBoxRunner {
-    base_dir: PathBuf,
-    child: Arc<Mutex<Option<Child>>>,
-    active_mode: Arc<Mutex<RunMode>>,
+    engine: RefCell<Option<Engine>>,
+    unexpected: Cell<bool>,
+    guard: RefCell<Option<guard::Guard>>,
 }
 
 impl SingBoxRunner {
-    pub fn new(base_dir: PathBuf) -> Self {
+    pub fn new(_base_dir: PathBuf) -> Self {
         Self {
-            base_dir,
-            child: Arc::new(Mutex::new(None)),
-            active_mode: Arc::new(Mutex::new(RunMode::Tun)),
+            engine: RefCell::new(None),
+            unexpected: Cell::new(false),
+            guard: RefCell::new(None),
         }
     }
-
     pub fn is_running(&self) -> bool {
-        let mut lock = self.child.lock().unwrap();
-        if let Some(ref mut child) = *lock {
-            match child.try_wait() {
-                Ok(None) => true,
-                _ => {
-                    *lock = None;
-                    false
-                }
-            }
-        } else {
-            false
+        let mut engine = self.engine.borrow_mut();
+        let Some(session) = engine.as_mut() else {
+            return false;
+        };
+        if matches!(session.child.try_wait(), Ok(None)) {
+            return true;
         }
+        // Drop the proxy guard on all exits, including abnormal termination.
+        *engine = None;
+        self.unexpected.set(true);
+        false
     }
-
+    pub fn blocked(&self) -> bool {
+        self.engine.borrow().is_none() && self.guard.borrow().is_some()
+    }
+    pub fn take_failure(&self) -> bool {
+        self.unexpected.replace(false)
+    }
     pub fn start(
         &self,
         config: &serde_json::Value,
         mode: RunMode,
         mixed_port: u16,
+        guard_enabled: bool,
         log_tx: Sender<String>,
     ) -> Result<(), String> {
         self.stop();
-
-        *self.active_mode.lock().unwrap() = mode;
-
-        let bin_dir = crate::embed::ensure_binaries_extracted().map_err(|e| format!("Failed to extract embedded core: {e}"))?;
-        let config_path = bin_dir.join("runtime_config.json");
-        let bin_path = bin_dir.join("sing-box.exe");
-
-        if !bin_path.exists() {
-            return Err(format!("sing-box.exe not found at {}", bin_path.display()));
+        self.unexpected.set(false);
+        let dir = crate::embed::extract_core()?;
+        let local = std::net::SocketAddr::from(([127, 0, 0, 1], mixed_port));
+        if std::net::TcpListener::bind(local).is_err() {
+            return Err(format!(
+                "Порт {mixed_port} занят. Измените порт в настройках."
+            ));
         }
-
-        let config_str = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
-        std::fs::write(&config_path, config_str).map_err(|e| e.to_string())?;
-
-        let mut cmd = Command::new(&bin_path);
-        cmd.args(["run", "-c"])
-            .arg(&config_path)
-            .arg("-D")
-            .arg(&bin_dir)
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-
-        let mut child_proc = cmd.spawn().map_err(|e| format!("Failed to spawn sing-box: {e}"))?;
-
-        if mode == RunMode::Proxy {
-            let _ = enable_system_proxy(mixed_port);
-        }
-
-        let stdout = child_proc.stdout.take();
-        let stderr = child_proc.stderr.take();
-
-        let tx1 = log_tx.clone();
-        if let Some(out) = stdout {
-            thread::spawn(move || {
-                let reader = BufReader::new(out);
-                for line in reader.lines().flatten() {
-                    let _ = tx1.send(line);
+        let child = spawn(&dir, "run", config)?;
+        let mut engine = Engine {
+            child,
+            _proxy: None,
+            _directory: dir,
+        };
+        // Do not switch the system proxy until the core is listening.
+        for _ in 0..80 {
+            if !matches!(engine.child.try_wait(), Ok(None)) {
+                return Err("Ядро не запустилось. Проверьте настройки VPN и права.".into());
+            }
+            if std::net::TcpStream::connect_timeout(&local, std::time::Duration::from_millis(25))
+                .is_ok()
+            {
+                if mode == RunMode::Proxy {
+                    engine._proxy = Some(ProxyGuard::enable(mixed_port)?);
                 }
-            });
-        }
-
-        let tx2 = log_tx;
-        if let Some(err) = stderr {
-            thread::spawn(move || {
-                let reader = BufReader::new(err);
-                for line in reader.lines().flatten() {
-                    let _ = tx2.send(line);
+                if guard_enabled && mode == RunMode::Tun {
+                    let path = engine._directory.path().join("sing-box.exe");
+                    *self.guard.borrow_mut() = Some(guard::Guard::enable(&path)?);
                 }
-            });
+                *self.engine.borrow_mut() = Some(engine);
+                let _ = log_tx.send("Ядро запущено".into());
+                return Ok(());
+            }
+            thread::sleep(std::time::Duration::from_millis(40));
         }
-
-        *self.child.lock().unwrap() = Some(child_proc);
-        Ok(())
+        Err("Ядро не открыло локальный порт. Запуск отменён.".into())
     }
-
     pub fn stop(&self) {
-        let mut lock = self.child.lock().unwrap();
-        if let Some(ref mut child) = *lock {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        *lock = None;
-
-        let mode = *self.active_mode.lock().unwrap();
-        if mode == RunMode::Proxy {
-            let _ = disable_system_proxy();
-        }
+        self.engine.borrow_mut().take();
+        self.guard.borrow_mut().take();
     }
 }
 
-impl Drop for SingBoxRunner {
-    fn drop(&mut self) {
-        self.stop();
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{generator::generate_singbox_config, types::*};
+
+    #[test]
+    fn bundled_core_accepts_all_profiles_over_stdin() {
+        let node = Node {
+            name: "Loopback".into(),
+            protocol: "socks".into(),
+            node_type: NodeType::Outbound,
+            config: serde_json::json!({"type":"socks","server":"127.0.0.1","server_port":9}),
+            address: "127.0.0.1".into(),
+            port: 9,
+            ping: None,
+        };
+        for mode in [TrafficMode::All, TrafficMode::Sites, TrafficMode::Apps] {
+            let core = CoreConfig {
+                traffic: Traffic {
+                    mode,
+                    sites: vec!["example.org".into()],
+                    apps: vec!["sample.exe".into()],
+                },
+                ..Default::default()
+            };
+            let cfg = generate_singbox_config(&node, RunMode::Tun, 2080, "8.8.8.8", &core);
+            check(&cfg).unwrap_or_else(|e| panic!("{mode:?}: {e}"));
+        }
+    }
+
+    #[test]
+    fn detects_unexpected_exit_once() {
+        let dir = crate::embed::extract_core().unwrap();
+        // Only execute the local config checker — no VPN, proxy or interface changes.
+        let mut child = spawn(&dir, "check", &serde_json::json!({})).unwrap();
+        child.wait().unwrap();
+        let runner = SingBoxRunner::new(dir.path().to_owned());
+        *runner.engine.borrow_mut() = Some(Engine {
+            child,
+            _proxy: None,
+            _directory: dir,
+        });
+        assert!(!runner.is_running());
+        assert!(runner.take_failure());
+        assert!(!runner.take_failure());
+        runner.stop();
+        assert!(!runner.take_failure());
     }
 }

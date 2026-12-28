@@ -53,7 +53,7 @@ private fun readQr(context: Context, uri: Uri): String {
 }
 
 @Composable
-fun QrActions(onRead: (String) -> Unit) {
+fun QrActions(scan: Boolean, scanned: () -> Unit, onRead: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var reading by remember { mutableStateOf(false) }
@@ -77,14 +77,16 @@ fun QrActions(onRead: (String) -> Unit) {
             finally { reading = false }
         }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Action("Сканировать QR", !reading) {
+    fun launchScanner() {
             runCatching {
                 camera.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                     .setOrientationLocked(false).setBeepEnabled(false).setBarcodeImageEnabled(false)
                     .setPrompt("Наведите камеру на QR-код подписки"))
             }.onFailure { context.message("Камера недоступна. Выберите изображение.") }
-        }
+    }
+    LaunchedEffect(scan) { if (scan) { scanned(); launchScanner() } }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Action("Сканировать QR", !reading) { launchScanner() }
         Action(if (reading) "Чтение…" else "Из фото", !reading) { image.launch("image/*") }
     }
 }

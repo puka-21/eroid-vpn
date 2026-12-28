@@ -25,50 +25,49 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.eroid.vpn.R
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.PathEffect
+import com.eroid.vpn.service.EroidVpnService
 import com.eroid.vpn.model.*
 import com.eroid.vpn.ui.theme.LocalThemeColors
 
 enum class Page { Home, Servers, Subscriptions, Settings, Protection, Traffic, Logs }
 
 @Composable
-fun Shell(page: Page, navigate: (Page) -> Unit, content: @Composable () -> Unit) {
+fun Shell(page: Page, navigate: (Page) -> Unit, scan: () -> Unit, content: @Composable () -> Unit) {
     val c = LocalThemeColors.current
-    Column(Modifier.fillMaxSize().background(c.background).safeDrawingPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (page != Page.Home) HeaderIcon(Icons.AutoMirrored.Filled.ArrowBack, "На главную") { navigate(Page.Home) }
-            Image(painterResource(R.drawable.brand), null, Modifier.size(36.dp)
-                .background(Color(0xFF06090D), CircleShape).padding(6.dp))
-            Text("EROID VPN", fontWeight = FontWeight.Black, fontSize = 19.sp, color = c.primaryText,
-                modifier = Modifier.weight(1f).clickable { navigate(Page.Home) }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            HeaderIcon(Icons.Outlined.Link, "Подписки", page == Page.Subscriptions) { navigate(Page.Subscriptions) }
-            HeaderIcon(Icons.Outlined.Tune, "Настройки", true) { navigate(Page.Settings) }
+    Column(Modifier.fillMaxSize().background(c.background).safeDrawingPadding().imePadding(),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.widthIn(max = 700.dp).fillMaxWidth().height(56.dp).padding(start = 18.dp,end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (page != Page.Home) IconButton({ navigate(Page.Home) }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "На главную")
+            }
+            Row(Modifier.weight(1f).clickable { navigate(Page.Home) }) {
+                Text("eroid",fontWeight = FontWeight.ExtraBold,fontSize = 26.sp,letterSpacing = (-1).sp)
+                Text(".",color = c.primary,fontWeight = FontWeight.Black,fontSize = 26.sp)
+            }
+            IconButton(scan) { Icon(Icons.Outlined.QrCodeScanner,"Сканировать QR-код",Modifier.size(21.dp)) }
+            IconButton({navigate(Page.Subscriptions)}) { Icon(Icons.Outlined.Add,"Добавить подписку",Modifier.size(25.dp)) }
         }
-        HorizontalDivider(color = c.border.copy(.65f))
-        Box(Modifier.fillMaxSize().drawBehind {
-            val step = 52.dp.toPx()
-            drawRect(Brush.radialGradient(listOf(Color(0x157D66FF), Color.Transparent),
-                Offset(0f, size.height * .32f), size.width * .85f))
-            drawRect(Brush.radialGradient(listOf(c.primary.copy(.075f), Color.Transparent),
-                Offset(size.width, size.height), size.width))
-            val grid = Color.White.copy(.027f)
-            var x = size.width / 2 % step
-            while (x < size.width) { drawLine(grid, Offset(x,0f),Offset(x,size.height)); x += step }
-            var y = step
-            while (y < size.height) { drawLine(grid, Offset(0f,y),Offset(size.width,y)); y += step }
-        }, contentAlignment = Alignment.TopCenter) {
-            Box(Modifier.widthIn(max = 720.dp).fillMaxSize().padding(horizontal = 16.dp)) { content() }
+        Box(Modifier.widthIn(max = 700.dp).fillMaxWidth().weight(1f).padding(horizontal = 17.dp)) { content() }
+        HorizontalDivider(color = c.border)
+        Row(Modifier.widthIn(max = 700.dp).fillMaxWidth().height(58.dp)) {
+            for ((dest, image, text) in listOf(Triple(Page.Home, Icons.Outlined.Home, "Главная"),
+                Triple(Page.Servers, Icons.Outlined.Dns, "Серверы"),
+                Triple(Page.Traffic, Icons.AutoMirrored.Outlined.AltRoute, "Трафик"),
+                Triple(Page.Settings, Icons.Outlined.Settings, "Настройки"))) {
+                val active = page == dest || (dest == Page.Settings && page in listOf(Page.Protection,Page.Logs)) ||
+                    (dest == Page.Servers && page == Page.Subscriptions)
+                val tint = if (active) c.primary else c.textMuted
+                Column(Modifier.weight(1f).fillMaxHeight().clickable {navigate(dest)},
+                    horizontalAlignment = Alignment.CenterHorizontally,verticalArrangement = Arrangement.Center) {
+                    Icon(image,null,tint = tint,modifier = Modifier.size(21.dp))
+                    Text(text,fontSize = 10.sp,color = tint,lineHeight = 16.sp,maxLines = 1)
+                }
+            }
         }
-    }
-}
-
-@Composable
-private fun HeaderIcon(image: ImageVector, label: String, active: Boolean = false, click: () -> Unit) {
-    val c = LocalThemeColors.current
-    IconButton(click, Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(c.surface)
-        .border(1.dp, if (active) c.primary.copy(.3f) else c.border, RoundedCornerShape(10.dp))) {
-        Icon(image, label, tint = if (active) c.primary else c.primaryText)
     }
 }
 
@@ -104,25 +103,6 @@ fun LinkRow(image: ImageVector, label: String, detail: String, click: () -> Unit
     }
 }
 
-@Composable
-private fun RowScope.Metric(image: ImageVector, accent: Color, label: String, value: String, click: (() -> Unit)? = null) {
-    val c = LocalThemeColors.current
-    val shape = RoundedCornerShape(10.dp)
-    Row(Modifier.weight(1f).fillMaxHeight().heightIn(min = 68.dp).clip(shape).background(c.surface.copy(.82f))
-        .border(1.dp,c.border,shape).then(if (click != null) Modifier.clickable(onClick = click) else Modifier)
-        .padding(horizontal = 9.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        val smallShape = RoundedCornerShape(8.dp)
-        Icon(image, null, Modifier.size(32.dp).background(accent.copy(.1f),smallShape)
-            .border(1.dp,accent.copy(.32f),smallShape).padding(7.dp), tint = accent)
-        Column(Modifier.weight(1f)) {
-            Text(label, fontSize = 10.sp, color = c.textMuted, lineHeight = 15.sp)
-            Text(value, color = c.primaryText, fontSize = 13.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
 val Node.protocol: String get() = when (type) {
     NodeType.VLESS -> if (vless?.security.equals("reality", true)) "VLESS Reality" else "VLESS"
     NodeType.WIREGUARD -> "WireGuard"
@@ -131,94 +111,182 @@ val Node.protocol: String get() = when (type) {
     NodeType.UNKNOWN -> "—"
 }
 
+private fun rate(value: Long?): String = when {
+    value == null -> "—"
+    value < 1024 -> "$value Б/с"
+    value < 1048576 -> "%.1f КБ/с".format(value / 1024.0)
+    else -> "%.1f МБ/с".format(value / 1048576.0)
+}
+
 @Composable
-fun Dashboard(status: VpnStatus, active: Node?, selected: Node?, count: Int, pinging: Boolean,
-    traffic: Traffic, activeTraffic: Traffic?,
-    navigate: (Page) -> Unit, ping: () -> Unit, toggle: () -> Unit) {
+private fun Rate(label: String, bytes: Long?, right: Boolean) {
+    Column(horizontalAlignment = if (right) Alignment.End else Alignment.Start) {
+        Text(label, color = LocalThemeColors.current.secondaryText, fontSize = 12.sp, lineHeight = 18.sp)
+        Text(rate(bytes), fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 23.sp)
+    }
+}
+
+@Composable
+private fun Connection(status: VpnStatus, selected: Node?, active: Node?, traffic: Traffic,
+                       activeTraffic: Traffic?, toggle: () -> Unit) {
     val c = LocalThemeColors.current
-    val online = status == VpnStatus.CONNECTED
-    val connecting = status == VpnStatus.CONNECTING
-    val stopping = status == VpnStatus.DISCONNECTING
-    val label = when (status) {
-        VpnStatus.CONNECTED -> "Подключено"
-        VpnStatus.CONNECTING -> "Подключение"
-        VpnStatus.DISCONNECTING -> "Отключение"
-        VpnStatus.DISCONNECTED -> "Отключено"
-        VpnStatus.ERROR -> "Ошибка"
+    val connected = status == VpnStatus.CONNECTED
+    val blocked = status == VpnStatus.BLOCKED
+    val pending = status == VpnStatus.CONNECTING || status == VpnStatus.DISCONNECTING
+    val tint = when { blocked || status == VpnStatus.ERROR -> c.pingBad
+        pending -> c.pingMedium
+        connected -> c.primary
+        else -> c.secondaryText }
+    val label = when(status) {
+        VpnStatus.CONNECTED -> "ПОДКЛЮЧЕНО"
+        VpnStatus.CONNECTING -> "ПОДКЛЮЧЕНИЕ"
+        VpnStatus.DISCONNECTING -> "ОТКЛЮЧЕНИЕ"
+        VpnStatus.DISCONNECTED -> "ОТКЛЮЧЕНО"
+        VpnStatus.BLOCKED -> "ТРАФИК ЗАБЛОКИРОВАН"
+        VpnStatus.ERROR -> "ОШИБКА ПОДКЛЮЧЕНИЯ"
     }
-    val tint = when {
-        online -> c.pingGood
-        stopping || connecting -> c.pingMedium
-        status == VpnStatus.ERROR -> c.pingBad
-        else -> c.textMuted
+    val speed by EroidVpnService.speed.collectAsState()
+    var seconds by remember(status) { mutableLongStateOf(0) }
+    LaunchedEffect(status) {
+        while (connected) {
+            val start = EroidVpnService.connectedAt
+            seconds = if (start > 0) (android.os.SystemClock.elapsedRealtime() - start) / 1000 else 0
+            kotlinx.coroutines.delay(1000)
+        }
     }
-    val server = active ?: selected
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.height(IntrinsicSize.Min)) {
-            Metric(Icons.Outlined.Dns, Color(0xFF4CAEFF), "СЕРВЕРЫ", count.toString()) { navigate(Page.Servers) }
-            Metric(if (online) Icons.Outlined.Check else Icons.Outlined.PowerSettingsNew, tint, "СТАТУС", label)
+    Column(Modifier.fillMaxWidth().background(c.surface,RoundedCornerShape(22.dp)).padding(horizontal = 18.dp,vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(6.dp).background(tint,CircleShape))
+            Spacer(Modifier.width(6.dp))
+            Text(label,fontSize = 11.sp,lineHeight = 16.sp,letterSpacing = .8.sp,fontWeight = FontWeight.Bold,color = tint)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.height(IntrinsicSize.Min)) {
-            Metric(Icons.Outlined.Lock, c.pingMedium, "ПРОТОКОЛ", server?.protocol ?: "—")
-            Metric(Icons.Outlined.MonitorHeart, c.primary, "ЗАДЕРЖКА",
-                if (pinging) "Замер…" else (if (server?.address == selected?.address) selected else server)?.pingMs?.let { "$it мс" } ?: "—",
-                if (count > 0) ping else null)
-        }
-        Spacer(Modifier.height(1.dp))
-        Panel {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Подключение", Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                Icon(Icons.Outlined.Android, null, tint = c.textMuted, modifier = Modifier.size(18.dp))
-                Text("Android", color = c.secondaryText, fontSize = 13.sp)
+        val button = if (blocked) c.pingBad else c.primary
+        Box(Modifier.size(157.dp).drawBehind {
+            drawCircle(button.copy(if (connected) .38f else .2f),radius = 60.dp.toPx(),style = Stroke(1.dp.toPx()))
+            drawCircle(button.copy(.28f),radius = 71.dp.toPx(),style = Stroke(1.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(),5.dp.toPx()))))
+        },contentAlignment = Alignment.Center) {
+            Box(Modifier.size(101.dp).clip(CircleShape).background(button).clickable(
+                enabled = status != VpnStatus.DISCONNECTING, onClick = toggle),contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.PowerSettingsNew, when { blocked -> "Снять блокировку"; connected -> "Отключить VPN"
+                    pending -> "Отменить"; else -> "Подключить VPN" }, Modifier.size(62.dp), tint = Color(0xFF10150D))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(Modifier.weight(1f), shape = RoundedCornerShape(9.dp), color = c.primary.copy(.08f),
-                    border = BorderStroke(1.dp,c.primary.copy(.36f))) {
-                    Row(Modifier.height(49.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.width(3.dp).height(40.dp).background(c.primary))
-                        Text("VPN (TUN)", Modifier.weight(1f).padding(start = 10.dp), fontSize = 14.sp,
-                            color = c.primary, fontWeight = FontWeight.Bold)
-                        Icon(Icons.Outlined.Shield,null,Modifier.size(32.dp).padding(end = 5.dp),tint = c.primary.copy(.36f))
+            if (pending) CircularProgressIndicator(Modifier.size(112.dp),strokeWidth = 2.dp)
+        }
+        Text("%02d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60),
+            fontWeight = FontWeight.Bold,fontSize = 22.sp,letterSpacing = 1.sp)
+        Spacer(Modifier.height(4.dp))
+        Text(when {
+            blocked -> "Ядро остановлено. Отключите VPN, чтобы снять блокировку."
+            connected && (activeTraffic != traffic || active?.rawUri != selected?.rawUri) -> "Настройки изменились. Переподключитесь"
+            connected -> "Туннель активен"
+            pending -> "Подождите…"
+            status == VpnStatus.ERROR -> "Проверьте профиль и журнал"
+            selected == null -> "Добавьте подписку для подключения"
+            else -> "Нажмите, чтобы подключиться"
+        },fontSize = 13.sp, color = c.secondaryText, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        HorizontalDivider(Modifier.padding(vertical = 13.dp),color = c.border)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Rate("↓ Входящий", if (connected) speed?.first else 0L,false)
+            Rate("↑ Исходящий", if (connected) speed?.second else 0L,true)
+        }
+    }
+}
+
+private fun serverLabel(name: String): Pair<String,String> {
+    val cleaned = name.trim()
+    if (cleaned.length >= 4 && cleaned.codePointAt(0) in 0x1F1E6..0x1F1FF && cleaned.codePointAt(2) in 0x1F1E6..0x1F1FF) {
+        val flag = listOf(0,2).map { ('A'.code + cleaned.codePointAt(it) - 0x1F1E6).toChar() }.joinToString("")
+        return flag to cleaned.drop(4).trim().ifEmpty { flag }
+    }
+    val code = Regex("^([A-Z]{2})[ |·-]+(.+)").matchEntire(cleaned)
+    return if (code == null) "" to cleaned else code.groupValues[1] to code.groupValues[2]
+}
+
+@Composable
+private fun ServerEntry(node: Node, chosen: Boolean, select: () -> Unit) {
+    val c = LocalThemeColors.current
+    val (code, name) = serverLabel(node.name)
+    val shape = RoundedCornerShape(13.dp)
+    Row(Modifier.fillMaxWidth().padding(bottom = 7.dp).clip(shape)
+        .background(if (chosen) c.primary.copy(.095f) else c.surface)
+        .border(1.dp, if (chosen) c.primary else c.border,shape)
+        .clickable(onClick = select).padding(horizontal = 14.dp,vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+        if (code.isEmpty()) Icon(Icons.Outlined.Language,null,Modifier.size(20.dp), tint = c.secondaryText)
+        else Text(code,fontSize = 13.sp,fontWeight = FontWeight.Bold)
+        Column(Modifier.weight(1f)) {
+            Text(name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,maxLines = 1,overflow = TextOverflow.Ellipsis)
+            Text(when {
+                node.vless?.security == "reality" -> "VLESS · REALITY"
+                node.vless != null -> "VLESS · TLS"
+                else -> node.protocol
+            },fontSize = 11.sp, lineHeight = 17.sp,color = c.secondaryText)
+        }
+        val ms = node.pingMs
+        Text(ms?.let { "$it мс" } ?: "—",fontSize = 12.sp,fontWeight = FontWeight.Medium,
+            color = when { ms == null -> c.textMuted; ms > 180 -> c.pingMedium; else -> c.pingGood })
+        if (chosen) Icon(Icons.Outlined.CheckCircle,"Выбрано",Modifier.size(16.dp),tint = c.primary)
+        else Box(Modifier.size(14.dp).background(c.textMuted.copy(.4f),CircleShape))
+    }
+}
+
+@Composable
+fun Dashboard(status: VpnStatus, active: Node?, selected: Node?, profiles: List<SubscriptionProfile>, index: Int,
+    pinging: Boolean, busy: Boolean, traffic: Traffic, activeTraffic: Traffic?, navigate: (Page) -> Unit,
+    ping: () -> Unit, refresh: () -> Unit, select: (Int) -> Unit, toggle: () -> Unit) {
+    val c = LocalThemeColors.current
+    val collapsed = remember { mutableStateMapOf<Int,Boolean>() }
+    var menu by remember { mutableStateOf(false) }
+    LazyColumn(Modifier.fillMaxSize(),contentPadding = PaddingValues(bottom = 16.dp)) {
+        item { Connection(status,selected,active,traffic,activeTraffic,toggle) }
+        item {
+            Row(Modifier.padding(top = 7.dp),verticalAlignment = Alignment.CenterVertically) {
+                Text("Профили",fontWeight = FontWeight.Bold,fontSize = 17.sp,modifier = Modifier.weight(1f))
+                if (pinging) CircularProgressIndicator(Modifier.size(18.dp),strokeWidth = 2.dp)
+                IconButton(refresh,enabled = !busy && profiles.isNotEmpty()) {
+                    Icon(Icons.Outlined.Refresh,"Обновить подписки",Modifier.size(20.dp))
+                }
+                Box {
+                    IconButton({menu=true}) { Icon(Icons.Outlined.MoreHoriz,"Ещё") }
+                    DropdownMenu(menu,{menu=false}) {
+                        DropdownMenuItem({Text("Измерить задержку")},{menu=false;ping()}, enabled = selected != null && !busy)
+                        DropdownMenuItem({Text("Управление подписками")},{menu=false;navigate(Page.Subscriptions)})
+                        DropdownMenuItem({Text("Защита и исключения")},{menu=false;navigate(Page.Protection)})
+                        DropdownMenuItem({Text("Журнал")},{menu=false;navigate(Page.Logs)})
                     }
                 }
-                Surface({ navigate(Page.Logs) },Modifier.weight(1f), shape = RoundedCornerShape(9.dp),
-                    color = c.surfaceElevated,border = BorderStroke(1.dp,c.border)) {
-                    Row(Modifier.height(49.dp).padding(horizontal = 10.dp),verticalAlignment = Alignment.CenterVertically) {
-                        Text("Журнал",Modifier.weight(1f),fontSize = 14.sp,fontWeight = FontWeight.Bold,color = c.secondaryText)
-                        Icon(Icons.AutoMirrored.Outlined.ReceiptLong,null,Modifier.size(26.dp),tint = c.textMuted.copy(.6f))
-                    }
-                }
-            }
-            if (server != null) {
-                LinkRow(Icons.Outlined.Language, server.name, "Выбрать сервер") { navigate(Page.Servers) }
-            } else {
-                LinkRow(Icons.Outlined.Link, "Добавить подписку", "Загрузить серверы по ссылке") { navigate(Page.Subscriptions) }
-            }
-            if (server != null || stopping || connecting || online) {
-                val action = if (online || connecting) c.pingBad else c.primary
-                Surface(onClick = toggle, enabled = !stopping, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp),
-                    color = action.copy(.12f), border = BorderStroke(1.dp,action.copy(.58f))) {
-                    Row(Modifier.heightIn(min = 52.dp),verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(9.dp,Alignment.CenterHorizontally)) {
-                        if (connecting || stopping) CircularProgressIndicator(Modifier.size(20.dp),color = action,strokeWidth = 2.dp)
-                        else Icon(Icons.Outlined.PowerSettingsNew,null,tint = action)
-                        Text(when { stopping -> "Отключение…"; connecting -> "Отменить"; online -> "Отключить"; else -> "Подключить" },
-                            color = action,fontSize = 16.sp,fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-            if (status == VpnStatus.ERROR) {
-                Text("Не удалось подключиться. Подробности в журнале.",color = c.pingBad,fontSize = 13.sp)
             }
         }
-        Spacer(Modifier.height(1.dp))
-        val detail = when {
-            activeTraffic != null && activeTraffic != traffic -> "Сейчас — ${activeTraffic.summary}. Для смены переподключитесь."
-            traffic.empty -> "Список пуст · Нажмите для выбора"
-            else -> traffic.summary
+        if (profiles.isEmpty()) item {
+            LinkRow(Icons.Outlined.Add,"Добавить подписку","Ссылка, QR-код или изображение") { navigate(Page.Subscriptions) }
         }
-        LinkRow(Icons.AutoMirrored.Outlined.AltRoute, "Что идёт через VPN", detail) { navigate(Page.Traffic) }
-        LinkRow(Icons.Outlined.VerifiedUser, "Маршрутизация и защита", "Исключения и параметры ядра") { navigate(Page.Protection) }
+        var offset = 0
+        profiles.forEachIndexed { i,profile ->
+            val first = offset
+            offset += profile.servers.size
+            val hidden = collapsed[i] == true
+            item {
+                Row(Modifier.fillMaxWidth().clickable { collapsed[i] = !hidden }.padding(vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Outlined.Layers,null,Modifier.size(19.dp),tint = c.primary)
+                    Column(Modifier.weight(1f)) {
+                        val source = if (profile.url.startsWith("https://")) android.net.Uri.parse(profile.url).host else null
+                        Text(source ?: "Личный профиль ${i+1}",fontWeight = FontWeight.SemiBold,fontSize = 15.sp,maxLines = 1,overflow = TextOverflow.Ellipsis)
+                        Text("Серверов — ${profile.servers.size}",fontSize = 12.sp,lineHeight = 18.sp,color = c.secondaryText)
+                    }
+                    Icon(if (hidden) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess,"Свернуть или развернуть",Modifier.size(19.dp))
+                }
+            }
+            if (!hidden) {
+                if (profile.servers.isEmpty()) item {
+                    TextButton({navigate(Page.Subscriptions)}) { Text("Проверить подписку") }
+                }
+                items(profile.servers.size) { j ->
+                    ServerEntry(profile.servers[j],index == first+j) {select(first+j)}
+                }
+            }
+        }
     }
 }

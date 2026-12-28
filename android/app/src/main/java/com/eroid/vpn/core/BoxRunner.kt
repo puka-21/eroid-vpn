@@ -3,12 +3,6 @@ package com.eroid.vpn.core
 import android.content.Context
 import android.util.Log
 import io.nekohasekai.libbox.*
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.launch
 import java.io.File
 
 class BoxRunner(private val context: Context) {
@@ -18,10 +12,8 @@ class BoxRunner(private val context: Context) {
         private var isSetupDone = false
     }
 
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private var clientJob: Job? = null
+    private var client: CommandClient? = null
     private var commandServer: CommandServer? = null
-    private var commandClient: CommandClient? = null
 
     private fun ensureSetup() {
         if (!isSetupDone) {
@@ -38,13 +30,12 @@ class BoxRunner(private val context: Context) {
                     }
                     Libbox.setup(options)
                     isSetupDone = true
-                    Log.d("BoxRunner", "Libbox.setup initialized with workingPath: ${workingDir.absolutePath}")
                 }
             }
         }
     }
 
-    fun start(configJson: String, platformInterface: PlatformInterface, onStopped: () -> Unit): Boolean {
+    fun start(configJson: String, platformInterface: PlatformInterface, rates: (Pair<Long,Long>?) -> Unit, onStopped: () -> Unit): Boolean {
 
         return try {
             ensureSetup()
@@ -62,11 +53,7 @@ class BoxRunner(private val context: Context) {
                     onStopped()
                 }
 
-                override fun writeDebugMessage(message: String?) {
-                    message?.let {
-                        emitLog(it)
-                    }
-                }
+                override fun writeDebugMessage(message: String?) {}
 
                 override fun getSystemProxyStatus(): SystemProxyStatus? = null
                 override fun setSystemProxyEnabled(enabled: Boolean) {}
@@ -82,55 +69,35 @@ class BoxRunner(private val context: Context) {
             server.startOrReloadService(configJson, OverrideOptions())
 
 
-            // Подключаем CommandClient для получения реальных логов работы Sing-Box в реальном времени
-            clientJob = scope.launch {
-                try {
-                    kotlinx.coroutines.delay(200)
-                    val clientOptions = CommandClientOptions().apply {
-                        addCommand(Libbox.CommandLog)
-                        addCommand(Libbox.CommandStatus)
-                        statusInterval = 2_000_000_000L // 2 seconds in nanoseconds
-                    }
-                    val clientHandler = object : CommandClientHandler {
-                        override fun clearLogs() {}
-                        override fun connected() {
-                            emitLog("[EROID] Поток логов Sing-Box подключен.")
-                        }
-                        override fun disconnected(message: String?) {
-                            emitLog("[EROID] Поток логов Sing-Box отключен: $message")
-                        }
-                        override fun initializeClashMode(modes: StringIterator?, currentMode: String?) {}
-                        override fun setDefaultLogLevel(level: Int) {}
-                        override fun updateClashMode(mode: String?) {}
-                        override fun writeConnectionEvents(events: ConnectionEvents?) {}
-                        override fun writeDNSQuery(query: DnsQuery?) {}
-                        override fun writeGroups(groups: OutboundGroupIterator?) {}
-                        override fun writeLogs(iterator: LogIterator?) {
-                            if (iterator != null) {
-                                while (iterator.hasNext()) {
-                                    val entry = iterator.next()
-                                    val msg = entry?.message
-                                    if (!msg.isNullOrBlank()) {
-                                        emitLog(msg)
-                                    }
-                                }
-                            }
-                        }
-                        override fun writeOutbounds(outbounds: OutboundGroupItemIterator?) {}
-                        override fun writeStatus(status: StatusMessage?) {}
-                    }
-                    val client = Libbox.newCommandClient(clientHandler, clientOptions)
-                    commandClient = client
-                    client.connect()
-                } catch (e: Exception) {
-                    Log.w("BoxRunner", "CommandClient connect failed: ${e.message}")
+            // Subscribe to aggregate counters only. No domains, logs or per-flow data.
+            runCatching {
+                val options = CommandClientOptions().apply {
+                    addCommand(Libbox.CommandStatus)
+                    statusInterval = 1_000_000_000L
                 }
+                val handler = object : CommandClientHandler {
+                    override fun writeStatus(status: StatusMessage?) {
+                        rates(if (status?.trafficAvailable == true) status.downlink to status.uplink else null)
+                    }
+                    override fun disconnected(message: String?) { rates(null) }
+                    override fun connected() {}
+                    override fun clearLogs() {}
+                    override fun initializeClashMode(modes: StringIterator?, currentMode: String?) {}
+                    override fun setDefaultLogLevel(level: Int) {}
+                    override fun updateClashMode(mode: String?) {}
+                    override fun writeConnectionEvents(events: ConnectionEvents?) {}
+                    override fun writeDNSQuery(query: DnsQuery?) {}
+                    override fun writeGroups(groups: OutboundGroupIterator?) {}
+                    override fun writeLogs(iterator: LogIterator?) {}
+                    override fun writeOutbounds(outbounds: OutboundGroupItemIterator?) {}
+                }
+                client = Libbox.newCommandClient(handler, options)
+                client?.connect()
             }
-
             emitLog("[EROID] Туннель Sing-Box успешно запущен!")
             true
         } catch (e: Exception) {
-            emitLog("[ERROR] Сбой Libbox: ${e.message}")
+            emitLog("Ядро отклонило конфигурацию или не смогло создать туннель.")
             false
         }
     }
@@ -140,10 +107,8 @@ class BoxRunner(private val context: Context) {
     }
 
     suspend fun stop() {
-        clientJob?.cancelAndJoin()
-        clientJob = null
-        runCatching { commandClient?.disconnect() }.onFailure { Log.w("BoxRunner", "disconnect", it) }
-        commandClient = null
+        runCatching { client?.disconnect() }
+        client = null
         val server = commandServer
         commandServer = null
         runCatching { server?.closeService() }.onFailure { Log.w("BoxRunner", "closeService", it) }

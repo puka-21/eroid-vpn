@@ -4,6 +4,8 @@ use std::thread;
 
 use eframe::egui::{self, Color32, Frame, Layout, Margin, RichText, Stroke, Vec2};
 mod desktop;
+mod home;
+mod storage;
 mod subscriptions;
 mod traffic;
 mod transfer;
@@ -11,7 +13,7 @@ mod widgets;
 use crate::generator::generate_singbox_config;
 use crate::parser::{fetch_and_parse_subscription, SubscriptionResult};
 use crate::pinger::test_all_nodes;
-use crate::runner::{is_admin, restart_as_admin, SingBoxRunner};
+use crate::runner::SingBoxRunner;
 use crate::theme::{get_theme_colors, ThemeColors};
 use crate::types::{AppSettings, AppTheme, RunMode, TrafficMode};
 use widgets::*;
@@ -21,16 +23,19 @@ enum ViewScreen {
     Main,
     Servers,
     Protection,
+    Logs,
     Traffic,
     Settings,
     Subscription,
 }
 
 pub struct VpnApp {
+    session: home::Session,
     settings: AppSettings,
     desktop: desktop::Desktop,
     transfer: transfer::TransferUi,
     settings_path: PathBuf,
+    storage_locked: bool,
     runner: SingBoxRunner,
 
     log_lines: Vec<String>,
@@ -44,54 +49,68 @@ pub struct VpnApp {
     current_screen: ViewScreen,
     search_query: String,
     pings_left: usize,
-    status_text: String,
     error_banner: Option<String>,
     syntax_check_result: Option<(bool, String)>,
 }
 
 impl VpnApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        install_fonts(&cc.egui_ctx);
+        Self::initialize(&cc.egui_ctx, Some(cc), crate::embed::get_app_dir())
+    }
 
-        let app_dir = crate::embed::get_app_dir();
-        let exe_dir = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.to_path_buf()));
-        let settings_path = if let Some(ref d) = exe_dir {
-            let local = d.join("settings.json");
-            if local.exists() {
-                local
-            } else {
-                app_dir.join("settings.json")
-            }
-        } else {
-            app_dir.join("settings.json")
-        };
-
-        let mut settings: AppSettings = if settings_path.exists() {
-            std::fs::read_to_string(&settings_path)
-                .ok()
-                .and_then(|s| serde_json::from_str(&s).ok())
-                .unwrap_or_default()
-        } else {
+    fn initialize(
+        ctx: &egui::Context,
+        cc: Option<&eframe::CreationContext<'_>>,
+        app_dir: PathBuf,
+    ) -> Self {
+        install_fonts(ctx);
+        // Never load a config next to a downloaded executable. Only the
+        // per-user, authenticated cache may contain ready-to-run nodes.
+        let settings_path = app_dir.join("settings.dat");
+        let mut notice = None;
+        let mut settings = storage::load(&settings_path).unwrap_or_else(|_| {
+            notice = Some("Ошибка чтения защищённого хранилища. Закройте приложение и проверьте профиль Windows.".into());
             AppSettings::default()
-        };
-
+        });
+        let storage_locked = notice.is_some();
+        if !settings_path.exists() && app_dir.join("settings.json").is_file() {
+            // Carry forward user subscription URLs only, never legacy nodes or machine identifiers.
+            let old = app_dir.join("settings.json");
+            if old.metadata().is_ok_and(|m| m.len() <= 32 * 1024 * 1024) {
+                if let Some(mut previous) = std::fs::read(old)
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<AppSettings>(&bytes).ok())
+                {
+                    previous.prepare_subscriptions();
+                    for source in previous.subscriptions {
+                        if source.url.starts_with("https://")
+                            && source.url.len() <= 16384
+                            && !source.url.chars().any(char::is_whitespace)
+                        {
+                            settings.add_sources(&source.url);
+                        }
+                    }
+                }
+            }
+            notice = Some("Обновите перенесённые HTTPS-подписки вручную. Проверьте правила VPN. Старый settings.json остался на диске.".into());
+        }
         settings.prepare_subscriptions();
         if settings.core_config.traffic.mode != TrafficMode::All {
             settings.mode = RunMode::Tun;
         }
         // Apply theme to Context
-        apply_theme_to_ctx(&cc.egui_ctx, settings.theme);
+        apply_theme_to_ctx(ctx, settings.theme);
 
         let (log_tx, log_rx) = channel();
         let (_, ping_rx) = channel();
 
-        let mut app = Self {
-            desktop: desktop::Desktop::new(cc, &settings),
+        let app = Self {
+            desktop: desktop::Desktop::new(ctx, cc, &settings),
             transfer: transfer::TransferUi::default(),
             settings,
             settings_path,
+            storage_locked,
+            session: Default::default(),
             runner: SingBoxRunner::new(app_dir),
             log_lines: Vec::new(),
             log_tx,
@@ -102,19 +121,10 @@ impl VpnApp {
             current_screen: ViewScreen::Main,
             search_query: String::new(),
             pings_left: 0,
-            status_text: "Отключено".to_string(),
-            error_banner: None,
+
+            error_banner: notice,
             syntax_check_result: None,
         };
-
-        let missing: Vec<_> = app
-            .settings
-            .subscriptions
-            .iter()
-            .enumerate()
-            .filter_map(|(i, s)| (s.node_count == 0).then_some(i))
-            .collect();
-        app.load_sources(missing);
 
         app
     }
@@ -123,9 +133,9 @@ impl VpnApp {
         get_theme_colors(self.settings.theme)
     }
 
-    fn save_settings(&self) {
-        if let Ok(data) = serde_json::to_string_pretty(&self.settings) {
-            let _ = std::fs::write(&self.settings_path, data);
+    fn save_settings(&mut self) {
+        if self.storage_locked || storage::save(&self.settings_path, &self.settings).is_err() {
+            self.error_banner = Some("Не удалось сохранить зашифрованные настройки Windows".into());
         }
     }
 
@@ -172,53 +182,10 @@ impl VpnApp {
 
     fn check_active_config_syntax(&mut self) {
         if let Some(cfg) = self.current_generated_config() {
-            let bin_dir = match crate::embed::ensure_binaries_extracted() {
-                Ok(dir) => dir,
-                Err(error) => {
-                    self.syntax_check_result =
-                        Some((false, format!("Не удалось подготовить ядро: {error}")));
-                    return;
-                }
-            };
-            let bin = bin_dir.join("sing-box.exe");
-            let temp_path = bin_dir.join(format!("check-{}.json", std::process::id()));
-
-            if let Ok(s) = serde_json::to_string_pretty(&cfg) {
-                if let Err(error) = std::fs::write(&temp_path, s) {
-                    self.syntax_check_result =
-                        Some((false, format!("Ошибка записи конфигурации: {error}")));
-                    return;
-                }
-                let mut cmd = std::process::Command::new(bin);
-                cmd.args(["check", "-c"]).arg(&temp_path);
-
-                #[cfg(windows)]
-                {
-                    use std::os::windows::process::CommandExt;
-                    cmd.creation_flags(0x08000000);
-                }
-
-                match cmd.output() {
-                    Ok(out) => {
-                        let _ = std::fs::remove_file(temp_path);
-                        if out.status.success() {
-                            self.syntax_check_result = Some((
-                                true,
-                                "Конфиг ядра sing-box 1.14 полностью валиден!".to_string(),
-                            ));
-                        } else {
-                            let err = String::from_utf8_lossy(&out.stderr).to_string();
-                            self.syntax_check_result =
-                                Some((false, format!("Ошибка проверки: {err}")));
-                        }
-                    }
-                    Err(e) => {
-                        let _ = std::fs::remove_file(temp_path);
-                        self.syntax_check_result =
-                            Some((false, format!("Не удалось вызвать sing-box: {e}")));
-                    }
-                }
-            }
+            self.syntax_check_result = Some(match crate::runner::check(&cfg) {
+                Ok(()) => (true, "Ядро приняло конфигурацию".into()),
+                Err(message) => (false, message),
+            });
         } else {
             self.syntax_check_result = Some((
                 false,
@@ -228,9 +195,11 @@ impl VpnApp {
     }
 
     fn toggle_connection(&mut self) {
-        if self.runner.is_running() {
+        if self.runner.is_running() || self.runner.blocked() {
             self.runner.stop();
-            self.status_text = "Отключено".to_string();
+            self.error_banner = None;
+            self.session = Default::default();
+
             let _ = self.log_tx.send("[INFO] VPN отключен".to_string());
         } else {
             if self.settings.core_config.traffic.empty() {
@@ -246,6 +215,19 @@ impl VpnApp {
                 return;
             }
             let node = &self.settings.nodes[idx];
+            let core = &self.settings.core_config;
+            if !crate::generator::supported_node(node)
+                || !crate::generator::valid_dns(&self.settings.dns)
+                || core
+                    .custom_bypass_domains
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .any(|v| traffic::normalize_site(v).as_deref() != Some(v))
+            {
+                self.error_banner=Some("Проверьте DNS, домены исключений и шифрование профиля. Для VLESS нужен TLS или Reality.".into());
+                return;
+            }
             let cfg = generate_singbox_config(
                 node,
                 self.settings.mode,
@@ -259,254 +241,18 @@ impl VpnApp {
             let port = self.settings.port;
             let tx = self.log_tx.clone();
 
-            match self.runner.start(&cfg, mode, port, tx) {
+            let guard = self.settings.block_outside_tun
+                && mode == RunMode::Tun
+                && core.traffic.mode == TrafficMode::All;
+            self.error_banner = None;
+            match self.runner.start(&cfg, mode, port, guard, tx) {
                 Ok(_) => {
+                    self.session.begin(mode, node_name);
                     self.traffic.active = Some(self.settings.core_config.traffic.clone());
-                    self.status_text = format!("Подключено: {node_name}");
                 }
                 Err(e) => {
                     self.error_banner = Some(format!("Ошибка запуска: {e}"));
                 }
-            }
-        }
-    }
-
-    fn header(&mut self, ui: &mut egui::Ui, c: &ThemeColors) {
-        let home = self.current_screen == ViewScreen::Main;
-        ui.horizontal(|ui| {
-            if !home && header_button(ui, c, Icon::Back, "На главную", false).clicked() {
-                self.current_screen = ViewScreen::Main;
-            }
-            if brand(ui, c).clicked() {
-                self.current_screen = ViewScreen::Main;
-            }
-            ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                if header_button(
-                    ui,
-                    c,
-                    Icon::Sliders,
-                    "Настройки",
-                    self.current_screen == ViewScreen::Settings,
-                )
-                .clicked()
-                {
-                    self.current_screen = ViewScreen::Settings;
-                }
-                if header_button(
-                    ui,
-                    c,
-                    Icon::Link,
-                    "Подписки",
-                    self.current_screen == ViewScreen::Subscription,
-                )
-                .clicked()
-                {
-                    self.current_screen = ViewScreen::Subscription;
-                }
-            });
-        });
-    }
-
-    fn render_main_screen(&mut self, ui: &mut egui::Ui, c: &ThemeColors, running: bool) {
-        let node = self
-            .settings
-            .nodes
-            .get(self.settings.selected_idx.unwrap_or(0));
-        let protocol = node.map_or("—", |n| n.protocol.as_str());
-        let latency = node.and_then(|n| n.ping).map_or_else(
-            || {
-                if self.pings_left > 0 {
-                    "Замер…".into()
-                } else {
-                    "—".into()
-                }
-            },
-            |ms| format!("{ms} мс"),
-        );
-        let has_server = node.is_some();
-        let name = node.map(|n| display_name(&n.name));
-        let count = self.settings.nodes.len();
-        let padding = (ui.available_width() * 0.04).clamp(14., 28.);
-        let blue = Color32::from_rgb(76, 174, 255);
-        ui.columns(2, |cols| {
-            if metric(
-                &mut cols[0],
-                c,
-                Icon::Servers,
-                blue,
-                "СЕРВЕРЫ",
-                &count.to_string(),
-                true,
-            )
-            .on_hover_text("Открыть список серверов")
-            .clicked()
-            {
-                self.current_screen = ViewScreen::Servers;
-            }
-            let (icon, tint, state) = if running {
-                (Icon::Check, c.success, "Подключено")
-            } else {
-                (Icon::Power, c.text_muted, "Отключено")
-            };
-            metric(&mut cols[1], c, icon, tint, "СТАТУС", state, false).on_hover_text(if running {
-                &self.status_text
-            } else {
-                state
-            });
-        });
-        let ping_requested = ui.columns(2, |cols| {
-            metric(
-                &mut cols[0],
-                c,
-                Icon::Lock,
-                c.warning,
-                "ПРОТОКОЛ",
-                protocol,
-                false,
-            )
-            .on_hover_text(protocol);
-            let can_ping = count > 0 && self.pings_left == 0 && !self.subs.busy();
-            let response = metric(
-                &mut cols[1],
-                c,
-                Icon::Pulse,
-                c.accent,
-                "ЗАДЕРЖКА",
-                &latency,
-                can_ping,
-            );
-            can_ping
-                && response
-                    .on_hover_text("Измерить задержку для всех серверов")
-                    .clicked()
-        });
-        if ping_requested {
-            self.start_ping_all();
-        }
-
-        ui.add_space(12.);
-        panel(c, padding).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(title("Подключение", 21.));
-                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new("Windows").size(14.).color(c.text_secondary));
-                    let (r, _) = ui.allocate_exact_size(Vec2::splat(18.), egui::Sense::hover());
-                    icon(ui.painter(), r.center(), Icon::Windows, 18., c.text_muted);
-                });
-            });
-            ui.add_space(5.);
-            ui.columns(2, |cols| {
-                for (col, mode, label, kind, hint) in [
-                    (
-                        0,
-                        RunMode::Tun,
-                        "VPN (TUN)",
-                        Icon::Windows,
-                        "Туннель для выбранного трафика",
-                    ),
-                    (
-                        1,
-                        RunMode::Proxy,
-                        "Прокси",
-                        Icon::Globe,
-                        "Для программ, использующих системный прокси Windows",
-                    ),
-                ] {
-                    let active = self.settings.mode == mode;
-                    if mode_tile(&mut cols[col], c, label, kind, active)
-                        .on_hover_text(hint)
-                        .clicked()
-                        && !active
-                    {
-                        if mode == RunMode::Proxy
-                            && self.settings.core_config.traffic.mode != TrafficMode::All
-                        {
-                            self.open_traffic();
-                            return;
-                        }
-                        self.settings.mode = mode;
-                        self.save_settings();
-                    }
-                }
-            });
-            ui.add_space(5.);
-            if let Some(name) = name {
-                if row(ui, c, Icon::Globe, &name, "Выбрать сервер")
-                    .on_hover_text(&name)
-                    .clicked()
-                {
-                    self.current_screen = ViewScreen::Servers;
-                }
-            } else if count > 0 {
-                if row(
-                    ui,
-                    c,
-                    Icon::Globe,
-                    "Выбрать сервер",
-                    "Открыть список серверов",
-                )
-                .clicked()
-                {
-                    self.current_screen = ViewScreen::Servers;
-                }
-            } else {
-                let info = if self.subs.busy() {
-                    "Загружаем серверы…"
-                } else {
-                    "Загрузить серверы по ссылке"
-                };
-                if row(ui, c, Icon::Link, "Добавить подписку", info).clicked() {
-                    self.current_screen = ViewScreen::Subscription;
-                }
-            }
-            if running || has_server {
-                if connect_button(ui, c, running).clicked() {
-                    self.toggle_connection();
-                }
-            }
-            if running {
-                ui.label(
-                    RichText::new("Изменения вступят в силу при следующем подключении.")
-                        .size(13.)
-                        .color(c.text_secondary),
-                );
-            }
-        });
-        ui.add_space(6.);
-        let traffic = &self.settings.core_config.traffic;
-        let detail = match &self.traffic.active {
-            Some(active) if running && traffic != active => {
-                format!("Сейчас — {} · Переподключитесь", active.summary())
-            }
-            _ if traffic.empty() => "Список пуст · Нажмите для выбора".into(),
-            _ => traffic.summary(),
-        };
-        if row(ui, c, Icon::Sliders, "Что идёт через VPN", &detail).clicked() {
-            self.open_traffic();
-        }
-        if row(
-            ui,
-            c,
-            Icon::Shield,
-            "Маршрутизация и защита",
-            "Исключения и параметры ядра",
-        )
-        .clicked()
-        {
-            self.current_screen = ViewScreen::Protection;
-        }
-        if let Some(ann) = self
-            .settings
-            .source_index(self.settings.selected_idx.unwrap_or(0))
-            .and_then(|i| self.settings.subscriptions[i].announce.as_ref())
-        {
-            ui.label(RichText::new(ann).color(c.accent));
-        }
-        if !is_admin() && self.settings.mode == RunMode::Tun {
-            ui.colored_label(c.warning, "Для режима TUN требуются права администратора.");
-            if ui.button("Перезапустить").clicked() {
-                restart_as_admin();
             }
         }
     }
@@ -577,7 +323,7 @@ impl VpnApp {
         let hint = if running {
             "Выберите сервер для следующего подключения."
         } else {
-            "Двойной щелчок по серверу для подключения."
+            "Выберите сервер и нажмите кнопку подключения на главной."
         };
         ui.label(RichText::new(hint).size(13.).color(c.text_secondary));
         let filter = self.search_query.trim().to_lowercase();
@@ -615,27 +361,37 @@ impl VpnApp {
                             source,
                         );
                         if resp.clicked() {
-                            selection = Some((i, resp.double_clicked()));
+                            selection = Some(i);
                         }
                     }
                 });
         }
-        if let Some((idx, connect)) = selection {
+        if let Some(idx) = selection {
             self.settings.selected_idx = Some(idx);
             self.save_settings();
-            if connect {
-                self.current_screen = ViewScreen::Main;
-                if !running {
-                    self.toggle_connection();
-                }
-            }
+            self.current_screen = ViewScreen::Main;
         }
     }
 
     fn render_protection_screen(&mut self, ui: &mut egui::Ui, c: &ThemeColors) {
         ui.label(title("Маршрутизация и защита", 21.));
-        let core = &mut self.settings.core_config;
+        self.mode_select(ui, c);
         let mut changed = false;
+        if self.settings.mode == RunMode::Tun
+            && self.settings.core_config.traffic.mode == TrafficMode::All
+        {
+            panel(c,16.).show(ui,|ui| {
+                ui.set_width(ui.available_width());
+                changed |= ui.checkbox(&mut self.settings.block_outside_tun,"Блокировать подключения в обход TUN").changed();
+                ui.label(RichText::new("Для режима «Весь трафик». После запуска туннеля Windows блокирует новые подключения в обход VPN на всём ПК. При сбое ядра блокировка останется до нажатия кнопки питания или выхода из EROID. Изменения применяются при следующем подключении.").size(13.).color(c.text_secondary));
+            });
+        } else {
+            ui.colored_label(
+                c.text_secondary,
+                "Блокировка при обрыве доступна только для TUN в режиме «Весь трафик».",
+            );
+        }
+        let core = &mut self.settings.core_config;
         panel(c, 18.).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(title("Правила маршрутизации", 16.));
@@ -647,21 +403,6 @@ impl VpnApp {
                 .checkbox(
                     &mut core.enable_geosite_ru,
                     "Открывать сайты РФ напрямую (GeoSite RU)",
-                )
-                .changed();
-            changed |= ui
-                .checkbox(
-                    &mut core.enable_geoip_ru,
-                    "Российские IP-адреса напрямую (GeoIP RU)",
-                )
-                .on_hover_text(
-                    "Параметр сохраняется, но текущий генератор не добавляет правила GeoIP.",
-                )
-                .changed();
-            changed |= ui
-                .checkbox(&mut core.enable_adblock, "Блокировка рекламы")
-                .on_hover_text(
-                    "Параметр сохраняется, но текущий генератор не добавляет правила блокировки.",
                 )
                 .changed();
             ui.label(RichText::new("Домены без VPN через запятую").color(c.text_secondary));
@@ -704,14 +445,7 @@ impl VpnApp {
                 });
             }
             ui.horizontal_wrapped(|ui| {
-                changed |= ui
-                    .checkbox(&mut core.strict_route, "Strict Route")
-                    .changed();
-                if core.traffic.mode == TrafficMode::All {
-                    changed |= ui.checkbox(&mut core.auto_route, "Auto Route").changed();
-                } else {
-                    ui.label("Auto Route включён для выборочного VPN");
-                }
+                ui.label("Для TUN всегда включены Auto Route и Strict Route.");
             });
         });
         if changed {
@@ -725,7 +459,7 @@ impl VpnApp {
                 if ui.button("Проверить синтаксис").clicked() {
                     self.check_active_config_syntax();
                 }
-                if ui.button("Скопировать JSON").clicked() {
+                if ui.button("Копировать без ключей").clicked() {
                     if let Some(json) = self.config_text() {
                         ui.output_mut(|o| o.copied_text = json);
                     }
@@ -734,7 +468,7 @@ impl VpnApp {
             if let Some((valid, ref msg)) = self.syntax_check_result {
                 ui.colored_label(if valid { c.success } else { c.danger }, msg);
             }
-            ui.collapsing("Просмотреть config.json", |ui| {
+            ui.collapsing("Просмотреть без ключей", |ui| {
                 let json = self.config_text().unwrap_or_else(|| "{}".to_string());
                 ui.label(
                     RichText::new(json)
@@ -747,93 +481,65 @@ impl VpnApp {
     }
 
     fn config_text(&self) -> Option<String> {
-        serde_json::to_string_pretty(&self.current_generated_config()?).ok()
+        let mut cfg = self.current_generated_config()?;
+        for key in ["outbounds", "endpoints"] {
+            if let Some(servers) = cfg.get_mut(key).and_then(|s| s.as_array_mut()) {
+                for server in servers {
+                    if server["tag"] == "proxy-out" {
+                        *server = serde_json::json!({"tag":"proxy-out","type":server["type"],"profile":"скрыто"});
+                    }
+                }
+            }
+        }
+        serde_json::to_string_pretty(&cfg).ok()
     }
 
     fn render_settings_screen(&mut self, ui: &mut egui::Ui, c: &ThemeColors) {
         ui.label(title("Настройки", 21.));
+        if row(ui, c, Icon::Link, "Подписки", "Ссылки и список серверов").clicked()
+        {
+            self.current_screen = ViewScreen::Subscription;
+        }
+        panel(c, 16.).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(title("Тема оформления", 16.));
+            let themes = [
+                (AppTheme::Nordic, "EROID Lime"),
+                (AppTheme::Void, "Void OLED"),
+                (AppTheme::Cyberpunk, "Cyberpunk Neon"),
+                (AppTheme::Emerald, "Emerald Mint"),
+                (AppTheme::TokyoNight, "Tokyo Night"),
+            ];
+            let previous = self.settings.theme;
+            let name = themes.iter().find(|(key, _)| *key == previous).unwrap().1;
+            egui::ComboBox::from_id_source("theme")
+                .width(ui.available_width())
+                .selected_text(name)
+                .show_ui(ui, |ui| {
+                    for (key, label) in themes {
+                        ui.selectable_value(&mut self.settings.theme, key, label);
+                    }
+                });
+            if previous != self.settings.theme {
+                self.save_settings();
+                apply_theme_to_ctx(ui.ctx(), self.settings.theme);
+            }
+        });
         if self.desktop.settings(ui, c, &mut self.settings) {
             self.save_settings();
         }
         self.transfer_panel(ui, c);
-        if row(
-            ui,
-            c,
-            Icon::Link,
-            "Подписки",
-            "Добавление и обновление серверов",
-        )
-        .clicked()
-        {
-            self.current_screen = ViewScreen::Subscription;
-        }
         panel(c, 18.).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(title("Тема оформления", 16.));
-            ui.horizontal_wrapped(|ui| {
-                for (theme, label) in [
-                    (AppTheme::Nordic, "Nordic"),
-                    (AppTheme::Void, "Void"),
-                    (AppTheme::Cyberpunk, "Cyberpunk"),
-                    (AppTheme::Emerald, "Emerald"),
-                    (AppTheme::TokyoNight, "Tokyo Night"),
-                ] {
-                    let active = self.settings.theme == theme;
-                    let tint = get_theme_colors(theme).accent;
-                    let button = egui::Button::new(title(label, 14.).color(if active {
-                        tint
-                    } else {
-                        c.text_secondary
-                    }))
-                    .stroke(Stroke::new(1.0_f32, if active { tint } else { c.border }))
-                    .fill(if active {
-                        tint.gamma_multiply(0.10)
-                    } else {
-                        c.surface_elevated
-                    });
-                    if ui.add(button).clicked() {
-                        self.settings.theme = theme;
-                        self.save_settings();
-                        apply_theme_to_ctx(ui.ctx(), theme);
-                    }
-                }
-            });
-        });
-        panel(c, 18.).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(title("Идентификатор устройства (HWID)", 16.));
-            ui.label(
-                RichText::new("Провайдер использует его для авторизации устройства.")
-                    .color(c.text_secondary),
-            );
-            if ui
-                .add(
-                    egui::TextEdit::singleline(&mut self.settings.hwid)
-                        .desired_width(f32::INFINITY),
-                )
-                .changed()
-            {
-                self.save_settings();
-            }
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Скопировать").clicked() {
-                    ui.output_mut(|o| o.copied_text = self.settings.hwid.clone());
-                }
-                if ui.button("Восстановить HWID").clicked() {
-                    self.settings.hwid = crate::types::get_or_create_default_hwid();
-                    self.save_settings();
-                }
-                if ui.button("Бот @ruvpn").clicked() {
-                    ui.ctx()
-                        .open_url(egui::OpenUrl::new_tab("https://t.me/ruvpn"));
-                }
-            });
+            ui.label(title("Конфиденциальность",16.));
+            ui.label("Клиент не читает идентификаторы Windows. HWID можно указать отдельно в карточке HTTPS-подписки. В экспорт он не входит.");
         });
         panel(c, 18.).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(title("Параметры сети", 16.));
+            ui.label("DNS через VPN. Для 8.8.8.8, 8.8.4.4, 1.1.1.1 и 1.0.0.1 используется HTTPS. Другие адреса используют UDP внутри туннеля.");
             ui.horizontal_wrapped(|ui| {
-                ui.label("DNS");
+                ui.label("DNS (IPv4)");
                 ui.add(egui::TextEdit::singleline(&mut self.settings.dns).desired_width(125.));
                 ui.label("Порт Mixed");
                 ui.add(egui::DragValue::new(&mut self.settings.port).range(1..=65535));
@@ -842,28 +548,55 @@ impl VpnApp {
                 }
             });
         });
-        panel(c, 18.).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.collapsing(title("Журнал sing-box", 16.), |ui| {
-                if ui.button("Очистить журнал").clicked() {
-                    self.log_lines.clear();
-                }
-                egui::ScrollArea::vertical()
-                    .id_source("logs")
-                    .max_height(180.)
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        for line in &self.log_lines {
-                            let color = if line.contains("ERROR") || line.contains("FATAL") {
-                                c.danger
-                            } else {
-                                c.text_secondary
-                            };
-                            ui.label(RichText::new(line).monospace().size(12.).color(color));
-                        }
-                    });
-            });
+        if row(
+            ui,
+            c,
+            Icon::Route,
+            "Что идёт через VPN",
+            &self.settings.core_config.traffic.summary(),
+        )
+        .clicked()
+        {
+            self.open_traffic();
+        }
+        if row(
+            ui,
+            c,
+            Icon::Shield,
+            "Маршрутизация и защита",
+            "Режим TUN или прокси и исключения",
+        )
+        .clicked()
+        {
+            self.current_screen = ViewScreen::Protection;
+        }
+        if row(ui, c, Icon::Pulse, "Журнал", "События подключения").clicked()
+        {
+            self.current_screen = ViewScreen::Logs;
+        }
+    }
+
+    fn render_log_screen(&mut self, ui: &mut egui::Ui, c: &ThemeColors) {
+        ui.label(title("Журнал", 20.));
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Копировать").clicked() {
+                ui.output_mut(|o| o.copied_text = self.log_lines.join("\n"));
+            }
+            if ui.button("Очистить").clicked() {
+                self.log_lines.clear();
+            }
         });
+        if self.log_lines.is_empty() {
+            ui.colored_label(c.text_muted, "Здесь появятся события подключения.");
+        }
+        for line in &self.log_lines {
+            ui.label(
+                RichText::new(line)
+                    .monospace()
+                    .size(12.)
+                    .color(c.text_secondary),
+            );
+        }
     }
 
     fn error_notice(&mut self, ui: &mut egui::Ui, c: &ThemeColors) {
@@ -902,23 +635,22 @@ impl VpnApp {
             .frame(Frame::none().fill(c.bg))
             .show(ctx, |ui| {
                 let screen = ui.max_rect();
-                let gutter = (screen.width() * 0.06)
-                    .clamp(14., 42.)
-                    .max((screen.width() - 800.) / 2.);
+                let gutter = 17.0_f32.max((screen.width() - 666.) / 2.);
                 let mut area = screen;
-                area.min.y += 76.;
-                background(ui.painter(), area, &c);
+                area.min.y += 56.;
+                area.max.y -= 58.;
+                self.navigation(ui, screen, gutter, &c);
                 Frame::none()
                     .fill(c.bg)
-                    .inner_margin(Margin::symmetric(gutter, 17.))
+                    .inner_margin(Margin {
+                        left: gutter,
+                        right: gutter - 10.,
+                        top: 7.,
+                        bottom: 7.,
+                    })
                     .show(ui, |ui| {
                         self.header(ui, &c);
                     });
-                ui.painter().hline(
-                    screen.x_range(),
-                    area.top(),
-                    Stroke::new(1.0_f32, c.border_subtle),
-                );
                 let page = self.current_screen;
                 let mut body = ui.child_ui(area, Layout::top_down(egui::Align::Min), None);
                 body.set_clip_rect(area);
@@ -927,12 +659,16 @@ impl VpnApp {
                     .auto_shrink([false, false])
                     .show(&mut body, |ui| {
                         Frame::none()
-                            .inner_margin(Margin::symmetric(gutter, 24.))
+                            .inner_margin(Margin::symmetric(
+                                gutter,
+                                if page == ViewScreen::Main { 0. } else { 12. },
+                            ))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 self.error_notice(ui, &c);
                                 match page {
                                     ViewScreen::Main => self.render_main_screen(ui, &c, running),
+                                    ViewScreen::Logs => self.render_log_screen(ui, &c),
                                     ViewScreen::Servers => {
                                         self.render_servers_screen(ui, &c, running)
                                     }
@@ -995,7 +731,19 @@ impl eframe::App for VpnApp {
         self.update_channels();
         ctx.request_repaint_after(std::time::Duration::from_millis(150));
         let was_running = self.runner.is_running();
-        if self.desktop.poll(was_running) {
+        self.session.sample(was_running);
+        if self.runner.take_failure() {
+            self.log_lines
+                .push("Ядро неожиданно завершило работу".into());
+
+            self.traffic.active = None;
+            self.error_banner=Some(if self.runner.blocked(){
+                self.current_screen=ViewScreen::Main;
+                "Ядро остановлено. Нажмите кнопку питания, чтобы снять блокировку и вернуть прямой доступ."
+            } else { "Ядро завершило работу. VPN отключён, трафик может идти напрямую. Переподключитесь." }.into());
+            self.desktop.show();
+        }
+        if self.desktop.poll(was_running, self.runner.blocked()) {
             self.toggle_connection();
             if !was_running && !self.runner.is_running() {
                 self.desktop.show();
@@ -1006,5 +754,59 @@ impl eframe::App for VpnApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.runner.stop();
+    }
+}
+
+#[cfg(test)]
+mod navigation_tests {
+    use super::*;
+    use egui::{Event, PointerButton, Pos2, RawInput, Rect};
+
+    #[test]
+    fn compact_window_bottom_bar_and_power() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = VpnApp::initialize(&ctx, None, dir.path().to_path_buf());
+        let frame = |app: &mut VpnApp, events: Vec<Event>| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400., 784.))),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| app.draw(ctx, false));
+        };
+        let click = |app: &mut VpnApp, x: f32, y: f32| {
+            frame(app, vec![]);
+            let pos = Pos2::new(x, y);
+            for pressed in [true, false] {
+                frame(
+                    app,
+                    vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: PointerButton::Primary,
+                            pressed,
+                            modifiers: Default::default(),
+                        },
+                    ],
+                );
+            }
+        };
+        for (x, page) in [
+            (150., ViewScreen::Servers),
+            (250., ViewScreen::Traffic),
+            (350., ViewScreen::Settings),
+            (50., ViewScreen::Main),
+        ] {
+            click(&mut app, x, 750.);
+            assert!(app.current_screen == page, "nav x={x}");
+        }
+        // The power button on a clean install leads to subscription setup.
+        click(&mut app, 200., 166.);
+        assert!(app.current_screen == ViewScreen::Subscription);
+        click(&mut app, 50., 750.);
+        click(&mut app, 373., 28.);
+        assert!(app.current_screen == ViewScreen::Subscription);
     }
 }

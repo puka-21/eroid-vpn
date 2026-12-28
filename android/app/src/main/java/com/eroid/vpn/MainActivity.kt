@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
-import android.net.Uri
 import android.net.VpnService
 import android.os.Bundle
 import android.widget.Toast
@@ -24,7 +23,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    private val fetcher by lazy { SubscriptionFetcher(this) }
+    private val fetcher by lazy { SubscriptionFetcher() }
     private val prefs by lazy { PreferencesManager(this) }
     private val clipboard by lazy { getSystemService(ClipboardManager::class.java) }
     private var pending: Pair<Node, CoreConfig>? = null
@@ -68,7 +67,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun copy(label: String, text: String) {
-        runCatching { clipboard.setPrimaryClip(ClipData.newPlainText(label, text)) }
+        runCatching {
+            val clip = ClipData.newPlainText(label, text)
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                clip.description.extras = android.os.PersistableBundle().apply {
+                    putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+            }
+            clipboard.setPrimaryClip(clip)
+        }
             .onSuccess { toast("Скопировано") }
             .onFailure { toast("Буфер обмена недоступен") }
     }
@@ -88,6 +95,7 @@ class MainActivity : ComponentActivity() {
         val logs = remember { mutableStateListOf<String>() }
         val errors = remember { mutableStateMapOf<String, String>() }
         var page by remember { mutableStateOf(Page.Home) }
+        var scan by remember { mutableStateOf(false) }
         var filter by remember { mutableStateOf<String?>(null) }
         var loading by remember { mutableStateOf(false) }
         var pinging by remember { mutableStateOf(false) }
@@ -98,18 +106,18 @@ class MainActivity : ComponentActivity() {
 
         fun save(updated: AppSettings) {
             settings = updated
-            prefs.saveSettings(updated)
+            if (!prefs.saveSettings(updated)) toast("Не удалось сохранить настройки в защищённом хранилище")
         }
 
         fun refresh(urls: List<String>) {
             val links = urls.filter { it.isNotBlank() }.distinct()
             if (busy || links.isEmpty()) return
             loading = true
-            val hwid = settings.customHwid
+            val ids = settings.subscriptions.associate { it.url to it.hwid }
             scope.launch {
                 try {
                     val results = links.chunked(3).flatMap { batch ->
-                        batch.map { url -> async { url to fetcher.fetch(url, hwid) } }.awaitAll()
+                        batch.map { url -> async { url to fetcher.fetch(url, ids[url]) } }.awaitAll()
                     }.toMap()
                     val updated = settings.subscriptions.map { source ->
                         when (val res = results[source.url]) {
@@ -166,16 +174,19 @@ class MainActivity : ComponentActivity() {
         }
         BackHandler(page != Page.Home) { page = Page.Home }
         EroidVpnTheme(settings.theme) {
-            Shell(page, { page = it }) {
+            Shell(page, { if (it == Page.Servers) servers() else page = it },
+                scan = { scan = true; page = Page.Subscriptions }) {
                 when (page) {
                     Page.Home -> Dashboard(
-                        status, active, selected, nodes.size, pinging,
+                        status, active, selected, profiles, settings.selectedNodeIndex, pinging, busy,
                         settings.core.traffic, activeTraffic,
                         navigate = { if (it == Page.Servers) servers() else page = it },
                         ping = ::ping,
+                        refresh = { refresh(profiles.map { it.url }) },
+                        select = { i -> save(settings.copy(selectedNodeIndex = i)) },
                         toggle = {
                             when {
-                                status == VpnStatus.CONNECTED || status == VpnStatus.CONNECTING -> disconnect()
+                                status == VpnStatus.CONNECTED || status == VpnStatus.CONNECTING || status == VpnStatus.BLOCKED -> disconnect()
                                 status == VpnStatus.DISCONNECTING -> Unit
                                 settings.core.traffic.empty -> {
                                     toast("Сначала выберите приложения или добавьте сайты")
@@ -199,6 +210,7 @@ class MainActivity : ComponentActivity() {
                     )
                     Page.Subscriptions -> Subscriptions(
                         profiles, errors, loading, busy, ::servers, ::refresh,
+                        scan = scan, scanned = {scan = false},
                         add = { links ->
                             val new = links.distinct().filter { url -> profiles.none { it.url == url } }
                             if (new.isEmpty()) toast("Эти подписки уже добавлены")
@@ -211,10 +223,15 @@ class MainActivity : ComponentActivity() {
                             errors.remove(source.url)
                             save(settings.withProfiles(profiles - source))
                         },
+                        setHwid = { profile, id ->
+                            save(settings.copy(subscriptions = settings.subscriptions.map {
+                                if (it.url == profile.url) it.copy(hwid = id.ifBlank { null }) else it
+                            }))
+                        },
                         copy = { copy("Подписка", it) }
                     )
                     Page.Settings -> SettingsPanel(
-                        settings, fetcher.getHardwareId(settings.customHwid), ::save, { page = it },
+                        settings, ::save, { page = it },
                         busy = busy,
                         restore = { backup ->
                             val restored = backup.restore(settings)
@@ -223,16 +240,6 @@ class MainActivity : ComponentActivity() {
                             refresh(added)
                             toast("Настройки применены. Новых подписок — ${added.size}")
                         },
-                        copy = { copy("HWID", it) },
-                        paste = {
-                            val text = runCatching { clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.trim() }.getOrNull()
-                            if (text.isNullOrEmpty()) toast("Буфер обмена пуст")
-                            else save(settings.copy(customHwid = text))
-                        },
-                        bot = {
-                            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/ruvpn"))) }
-                                .onFailure { toast("Не удалось открыть браузер") }
-                        }
                     )
                     Page.Traffic -> TrafficPanel(settings.core.traffic, activeTraffic) {
                         save(settings.copy(core = settings.core.copy(traffic = it)))

@@ -59,15 +59,13 @@ private fun Choice(label: String, choices: List<String>, onSelect: (Int) -> Unit
 @Composable
 fun Subscriptions(profiles: List<SubscriptionProfile>, errors: Map<String,String>, loading: Boolean,
     busy: Boolean, servers: (String?) -> Unit, refresh: (List<String>) -> Unit, add: (List<String>) -> Unit,
-    remove: (SubscriptionProfile) -> Unit, copy: (String) -> Unit) {
+    scan: Boolean, scanned: () -> Unit,
+    remove: (SubscriptionProfile) -> Unit, setHwid: (SubscriptionProfile, String) -> Unit, copy: (String) -> Unit) {
     val c = LocalThemeColors.current
-    var input by rememberSaveable { mutableStateOf("") }
+    var input by remember { mutableStateOf("") }
     var deleting by remember { mutableStateOf<SubscriptionProfile?>(null) }
     val links = remember(input) { input.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList() }
-    val invalid = links.any { link ->
-        val uri = Uri.parse(link)
-        uri.scheme !in listOf("https","http","vless","trojan","wireguard") || uri.host.isNullOrBlank() || link.any { it.isWhitespace() }
-    }
+    val invalid = links.size > 256 || links.any { !com.eroid.vpn.core.subscriptionLink(it) }
     LazyColumn(Modifier.fillMaxSize(),contentPadding = PaddingValues(vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -81,18 +79,28 @@ fun Subscriptions(profiles: List<SubscriptionProfile>, errors: Map<String,String
             Panel {
                 Text("Добавить подписки", fontWeight = FontWeight.Bold)
                 Text("Вставьте ссылки на подписки или серверы, каждую с новой строки.",color = c.secondaryText,fontSize = 14.sp)
-                QrActions { link ->
+                QrActions(scan, scanned) { link ->
                     input = (input.lines() + link).map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")
                 }
                 OutlinedTextField(input, {input = it}, Modifier.fillMaxWidth(), minLines = 3, maxLines = 6,
                     placeholder = { Text("https://…\nhttps://…") }, isError = invalid, shape = RoundedCornerShape(10.dp))
-                if (invalid) Text("Проверьте ссылки. Поддерживаются HTTP(S), VLESS, Trojan и WireGuard.",color = c.pingBad,fontSize = 13.sp)
+                if (invalid) Text("Проверьте ссылки. До 256 ссылок HTTPS, VLESS с TLS/Reality, Trojan или WireGuard.",color = c.pingBad,fontSize = 13.sp)
                 Action("Добавить", !busy && links.isNotEmpty() && !invalid) { add(links); input = "" }
             }
         }
         itemsIndexed(profiles) { i, source ->
             Panel {
                 Text(source.label(i),fontWeight = FontWeight.Bold)
+                if (source.url.startsWith("https://")) {
+                    Text("HWID нужен только для привязки у провайдера. Если заполнить поле, значение уйдёт в заголовке X-HWID при обновлении этой подписки. Пустое поле отключает отправку.",
+                        color = c.secondaryText, fontSize = 13.sp)
+                    OutlinedTextField(source.hwid.orEmpty(), { value ->
+                        if (com.eroid.vpn.core.validHwid(value)) setHwid(source, value)
+                    }, Modifier.fillMaxWidth(), enabled = !busy, singleLine = true,
+                        label = { Text("HWID для этой подписки") },
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                    if (!source.hwid.isNullOrEmpty()) Action("Отключить отправку HWID", !busy) { setHwid(source, "") }
+                }
                 errors[source.url]?.let { msg ->
                     Text(msg,color = c.pingBad,fontSize = 13.sp)
                     if (source.servers.isNotEmpty()) Text("Сохранены прежние серверы",fontSize = 13.sp,color = c.secondaryText)
@@ -183,9 +191,8 @@ private fun PageColumn(content: @Composable ColumnScope.() -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsPanel(settings: AppSettings, hwid: String, save: (AppSettings) -> Unit, navigate: (Page) -> Unit,
-    busy: Boolean, restore: (com.eroid.vpn.core.SettingsTransfer) -> Unit,
-    copy: (String) -> Unit, paste: () -> Unit, bot: () -> Unit) {
+fun SettingsPanel(settings: AppSettings, save: (AppSettings) -> Unit, navigate: (Page) -> Unit,
+    busy: Boolean, restore: (com.eroid.vpn.core.SettingsTransfer) -> Unit) {
     val c = LocalThemeColors.current
     PageColumn {
         Heading("Настройки")
@@ -196,16 +203,8 @@ fun SettingsPanel(settings: AppSettings, hwid: String, save: (AppSettings) -> Un
         }
         Convenience(settings, busy, restore)
         Panel {
-            Text("Идентификатор устройства",fontWeight = FontWeight.Bold)
-            OutlinedTextField(settings.customHwid, {save(settings.copy(customHwid = it.trim()))},
-                Modifier.fillMaxWidth(),singleLine = true, label = {Text("HWID")},placeholder = {Text(hwid)})
-            if (settings.customHwid.isEmpty()) Text(hwid,color = c.secondaryText,fontSize = 13.sp)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Action("Копировать") { copy(hwid) }
-                Action("Вставить",click = paste)
-                Action("Сбросить") { save(settings.copy(customHwid = "")) }
-                Action("Бот @ruvpn",click = bot)
-            }
+            Text("Конфиденциальность",fontWeight = FontWeight.Bold)
+            Text("EROID не читает Android ID и модель телефона. HWID можно указать отдельно в карточке HTTPS-подписки. В экспорт он не входит.",fontSize = 14.sp,color = c.secondaryText)
         }
         LinkRow(Icons.AutoMirrored.Outlined.AltRoute,"Что идёт через VPN",settings.core.traffic.summary) { navigate(Page.Traffic) }
         LinkRow(Icons.Outlined.VerifiedUser,"Маршрутизация и защита","Параметры ядра") { navigate(Page.Protection) }
@@ -232,7 +231,14 @@ fun Protection(core: CoreConfig, save: (CoreConfig) -> Unit) {
             } else {
                 Toggle("Сайты РФ напрямую (GeoSite RU)",core.enableGeoSiteRu) {save(core.copy(enableGeoSiteRu = it))}
                 Toggle("IP-адреса РФ напрямую (GeoIP RU)",core.enableGeoIpRu) {save(core.copy(enableGeoIpRu = it))}
-                Toggle("Блокировка рекламы",core.enableAdBlock) {save(core.copy(enableAdBlock = it))}
+                Text("Домены без VPN через запятую", fontSize = 14.sp)
+                var bypass by remember { mutableStateOf(core.customBypassDomains.joinToString(", ")) }
+                OutlinedTextField(bypass, { bypass = it }, Modifier.fillMaxWidth())
+                val entries = bypass.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                val valid = entries.mapNotNull(::normalizeSite).distinct()
+                val ok = entries.all { normalizeSite(it) != null }
+                if (!ok) Text("Проверьте доменные имена", color = LocalThemeColors.current.pingBad)
+                Action("Сохранить исключения", ok) { save(core.copy(customBypassDomains = valid)) }
             }
             if (core.traffic.mode != TrafficMode.SITES) Toggle("Блокировка QUIC (HTTP/3)",core.blockQuic) {save(core.copy(blockQuic = it))}
             Text("Изменения применятся при следующем подключении.", fontSize = 13.sp,color = LocalThemeColors.current.secondaryText)

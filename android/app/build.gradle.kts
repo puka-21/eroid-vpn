@@ -12,8 +12,8 @@ android {
         applicationId = "com.eroid.vpn"
         minSdk = 24
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -25,7 +25,10 @@ android {
     }
 
     buildTypes {
+        debug { applicationIdSuffix = ".debug" }
         release {
+            applicationIdSuffix = ".release"
+            isDebuggable = false
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

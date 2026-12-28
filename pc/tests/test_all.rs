@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
-    use eroid_vpn::parser::*;
     use eroid_vpn::generator::*;
+    use eroid_vpn::parser::*;
     use eroid_vpn::types::*;
 
     #[test]
@@ -25,7 +25,10 @@ mod tests {
     fn test_config_gen_with_geosite_and_geoip() {
         let uri = "vless://96238b69-8254-47b8-bc23-c90ad7a17726@198.51.100.1:443?type=tcp&security=reality&pbk=x09l6bZ2h3eWd5jklmnopqrs_tuv-wxyz0123456789#TestNode";
         let node = parse_vless(uri).unwrap();
-        let core_cfg = CoreConfig::default();
+        let core_cfg = CoreConfig {
+            enable_geosite_ru: true,
+            ..Default::default()
+        };
         let cfg = generate_singbox_config(&node, RunMode::Tun, 2080, "8.8.8.8", &core_cfg);
         assert!(cfg.get("inbounds").is_some());
         assert_eq!(cfg["inbounds"][1]["type"], "tun");
@@ -33,17 +36,10 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
-    fn test_fetch_live() {
-        let res = fetch_and_parse_subscription("https://example.com/sub", "YOUR-HWID");
-        println!("FETCH RESULT: {:?}", res.is_ok());
-        if let Err(e) = res {
-            println!("ERROR STRING: >>>{}<<<", e);
-        } else if let Ok(s) = res {
-            println!("SUCCESS! NODES LEN: {}, announce: {:?}, max_dev: {}", s.nodes.len(), s.announce, s.max_devices_reached);
-            for n in s.nodes.iter().take(5) {
-                println!("  Node: {} [{}] ({}:{})", n.name, n.protocol, n.address, n.port);
-            }
-        }
+    fn no_cleartext_fetch_or_insecure_profile() {
+        assert!(fetch_and_parse_subscription("http://example.org/private", "").is_err());
+        assert!(fetch_and_parse_subscription("vless://test@example.org:443", "").is_err());
+        assert!(fetch_and_parse_subscription("https://example.org/", "bad\r\nheader").is_err());
+        assert!(fetch_and_parse_subscription("https://u@example.org/", "").is_err());
     }
 }

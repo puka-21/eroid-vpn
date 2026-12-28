@@ -29,6 +29,7 @@ private fun VpnStatus.label() = when (this) {
     VpnStatus.DISCONNECTED -> "Подключить"
     VpnStatus.CONNECTING -> "Подключение…"
     VpnStatus.DISCONNECTING -> "Отключение…"
+    VpnStatus.BLOCKED -> "Снять блокировку"
     VpnStatus.ERROR -> "Повторить"
 }
 
@@ -49,7 +50,7 @@ class QuickToggleActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState != null) return
         when (EroidVpnService.status.value) {
-            VpnStatus.CONNECTED, VpnStatus.CONNECTING -> {
+            VpnStatus.CONNECTED, VpnStatus.CONNECTING, VpnStatus.BLOCKED -> {
                 val stop = Intent(this, EroidVpnService::class.java).setAction(EroidVpnService.ACTION_STOP)
                 runCatching { startService(stop) }.onFailure { stopService(stop) }
                 finish()
@@ -109,7 +110,7 @@ class VpnTile : TileService() {
             EroidVpnService.status.collect { status ->
                 val tile = qsTile ?: return@collect
                 tile.state = when (status) {
-                    VpnStatus.CONNECTED, VpnStatus.CONNECTING -> Tile.STATE_ACTIVE
+                    VpnStatus.CONNECTED, VpnStatus.CONNECTING, VpnStatus.BLOCKED -> Tile.STATE_ACTIVE
                     VpnStatus.DISCONNECTING -> Tile.STATE_UNAVAILABLE
                     else -> Tile.STATE_INACTIVE
                 }

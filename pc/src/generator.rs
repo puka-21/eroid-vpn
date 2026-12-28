@@ -1,6 +1,57 @@
 use crate::types::{CoreConfig, Node, NodeType, RunMode, Traffic, TrafficMode};
 use serde_json::{json, Value};
 
+pub fn valid_dns(value: &str) -> bool {
+    value
+        .parse::<std::net::Ipv4Addr>()
+        .is_ok_and(|v| (1..=223).contains(&v.octets()[0]) && !v.is_loopback())
+}
+
+pub fn supported_node(node: &Node) -> bool {
+    let cfg = &node.config;
+    if node.address.is_empty()
+        || node.address.len() > 253
+        || node
+            .address
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+        || node.port == 0
+        || node.address == "0.0.0.0"
+    {
+        return false;
+    }
+    let present = |field: &Value| field.as_str().is_some_and(|s| !s.trim().is_empty());
+    let tls = cfg["tls"]["enabled"] == true && cfg["tls"]["insecure"] != true;
+    match cfg["type"].as_str() {
+        Some("vless") => {
+            tls && present(&cfg["uuid"])
+                && (cfg["tls"]["reality"]["enabled"] != true
+                    || present(&cfg["tls"]["reality"]["public_key"]))
+        }
+        Some("trojan") => tls && present(&cfg["password"]),
+        Some("shadowsocks") => {
+            present(&cfg["password"])
+                && matches!(
+                    cfg["method"].as_str(),
+                    Some(
+                        "aes-128-gcm"
+                            | "aes-192-gcm"
+                            | "aes-256-gcm"
+                            | "chacha20-ietf-poly1305"
+                            | "xchacha20-ietf-poly1305"
+                            | "2022-blake3-aes-128-gcm"
+                            | "2022-blake3-aes-256-gcm"
+                            | "2022-blake3-chacha20-poly1305"
+                    )
+                )
+        }
+        Some("wireguard") => {
+            present(&cfg["private_key"]) && present(&cfg["peers"][0]["public_key"])
+        }
+        _ => false,
+    }
+}
+
 // Windows resolves process paths with their original case. Quote every
 // executable name and anchor it at a path separator to avoid partial matches.
 fn process_patterns(apps: &[String]) -> Vec<String> {
@@ -33,6 +84,8 @@ fn apply_default_routes(
 
     // Build Route Rules & Rule Sets (GeoSite / GeoIP)
     let mut route_rules = vec![
+        json!({"port":53,"action":"hijack-dns"}),
+        json!({"action":"sniff","timeout":"300ms"}),
         json!({
             "protocol": "dns",
             "action": "hijack-dns"
@@ -112,6 +165,9 @@ fn apply_default_routes(
     }));
 
     config["route"]["rules"] = json!(route_rules);
+    config["route"]["final"] = json!(target_tag);
+    config["dns"]["reverse_mapping"] = json!(true);
+    config["dns"]["final"] = json!("dns-remote");
 }
 
 fn apply_selection(config: &mut Value, traffic: &Traffic) {
@@ -138,7 +194,13 @@ fn apply_selection(config: &mut Value, traffic: &Traffic) {
     config["route"]["rules"] = json!(routes);
     config["route"]["final"] = json!("direct");
     config["dns"]["rules"] = json!(dns_rules);
-    config["dns"]["final"] = json!("dns-direct");
+    // The Windows DNS Client service may own DNS packets on behalf of a
+    // selected app. Never send those queries to the direct resolver.
+    config["dns"]["final"] = json!(if traffic.mode == TrafficMode::Apps {
+        "dns-remote"
+    } else {
+        "dns-direct"
+    });
 }
 
 pub fn generate_singbox_config(
@@ -172,25 +234,20 @@ pub fn generate_singbox_config(
             "tag": "tun-in",
             "interface_name": "singbox-tun",
             "address": [
-                "172.19.0.1/30"
+                "172.19.0.1/30", "fdfe:dcba:9876::1/126"
             ],
             "mtu": core_cfg.mtu,
-            "auto_route": core_cfg.auto_route || core_cfg.traffic.mode != TrafficMode::All,
-            "strict_route": core_cfg.strict_route,
+            "auto_route": true,
+            "strict_route": true,
             "stack": core_cfg.stack
         }));
     }
 
-    let mut outbounds = vec![
-        json!({
-            "type": "direct",
-            "tag": "direct"
-        }),
-        json!({
-            "type": "block",
-            "tag": "block"
-        }),
-    ];
+    let mut outbounds = vec![json!({
+        "type": "direct",
+        "tag": "direct"
+
+    })];
 
     let mut endpoints = Vec::new();
 
@@ -207,21 +264,20 @@ pub fn generate_singbox_config(
 
     let mut config = json!({
         "log": {
-            "level": core_cfg.log_level,
-            "timestamp": true
+            "disabled": true
         },
         "dns": {
             "servers": [
                 {
-                    "type": "udp",
+                    "type": if matches!(dns_server,"1.1.1.1"|"1.0.0.1"|"8.8.8.8"|"8.8.4.4") {"https"} else {"udp"},
                     "tag": "dns-remote",
                     "server": dns_server,
                     "detour": target_tag
                 },
                 {
-                    "type": "udp",
+                    "type": "https",
                     "tag": "dns-direct",
-                    "server": "77.88.8.8"
+                    "server": "1.1.1.1"
                 }
             ],
             "strategy": "prefer_ipv4"
@@ -274,6 +330,9 @@ mod tests {
         let core: CoreConfig = serde_json::from_value(old).unwrap();
         assert_eq!(core.traffic.mode, TrafficMode::All);
         let cfg = config(core.traffic);
+        assert_eq!(cfg["route"]["final"], "proxy-out");
+        assert_eq!(cfg["dns"]["final"], "dns-remote");
+        assert_eq!(cfg["dns"]["servers"][0]["type"], "https");
         assert_eq!(
             cfg["route"]["rules"].as_array().unwrap().last().unwrap()["outbound"],
             "proxy-out"
@@ -320,6 +379,7 @@ mod tests {
         traffic.apps.push("a+b (1).exe".into());
         let cfg = config(traffic);
         assert_eq!(cfg["route"]["final"], "direct");
+        assert_eq!(cfg["dns"]["final"], "dns-remote");
         let last = cfg["route"]["rules"].as_array().unwrap().last().unwrap();
         assert_eq!(
             last["process_path_regex"][0],

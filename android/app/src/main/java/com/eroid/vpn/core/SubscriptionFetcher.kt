@@ -1,9 +1,5 @@
 package com.eroid.vpn.core
 
-import android.annotation.SuppressLint
-import android.content.Context
-import android.os.Build
-import android.provider.Settings
 import android.util.Base64
 import com.eroid.vpn.model.*
 import com.google.gson.JsonParser
@@ -16,35 +12,24 @@ import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 
-class SubscriptionFetcher(private val context: Context) {
+class SubscriptionFetcher() {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .dns(object : okhttp3.Dns {
-            override fun lookup(hostname: String): List<java.net.InetAddress> {
-                if (hostname.equals("key.ruguard.com", ignoreCase = true)) {
-                    try {
-                        val addrs = okhttp3.Dns.SYSTEM.lookup(hostname)
-                        if (addrs.isNotEmpty()) return addrs
-                    } catch (_: Exception) {}
-                    return listOf(java.net.InetAddress.getByAddress(hostname, byteArrayOf(185.toByte(), 178.toByte(), 208.toByte(), 167.toByte())))
-                }
-                return okhttp3.Dns.SYSTEM.lookup(hostname)
-            }
-        })
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .callTimeout(30, TimeUnit.SECONDS)
         .build()
 
-    @SuppressLint("HardwareIds")
-    fun getHardwareId(customHwid: String?): String {
-        if (!customHwid.isNullOrBlank()) {
-            return customHwid.trim()
+    internal fun request(url: String, hwid: String?): Request {
+        require(subscriptionLink(url) && url.startsWith("https://"))
+        val builder = Request.Builder().url(url).header("User-Agent", "EROID-VPN/1.4")
+        if (!hwid.isNullOrEmpty()) {
+            require(validHwid(hwid))
+            builder.header("X-HWID", hwid)
         }
-        val androidId = runCatching {
-            Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
-        }.getOrNull()
-        return if (!androidId.isNullOrBlank()) "android-$androidId" else "android-default-hwid-device"
+        return builder.build()
     }
 
     suspend fun fetch(url: String, customHwid: String? = null): FetchResult = withContext(Dispatchers.IO) {
@@ -55,18 +40,7 @@ class SubscriptionFetcher(private val context: Context) {
                 return@withContext if (nodes.isEmpty()) FetchResult.Error("Некорректная ссылка на сервер.")
                 else FetchResult.Success(nodes, "", false, false)
             }
-            val hwid = getHardwareId(customHwid)
-            fun headerValue(value: String) = value.filter { it in ' '..'~' }.trim()
-            val request = Request.Builder()
-                .url(url.trim())
-                .addHeader("User-Agent", "INCY/4.0.1 (Android; ru)")
-                .addHeader("x-hwid", headerValue(hwid))
-                .addHeader("x-device-os", headerValue("Android ${Build.VERSION.RELEASE}"))
-                .addHeader("x-device-model", headerValue(Build.MODEL))
-                .addHeader("x-device-name", headerValue(Build.DEVICE))
-                .addHeader("x-device-brand", headerValue(Build.MANUFACTURER))
-                .build()
-            client.newCall(request).execute().use { response ->
+            client.newCall(request(url, customHwid)).execute().use { response ->
                 if (!response.isSuccessful) {
                     return@withContext FetchResult.Error("HTTP Error: ${response.code}")
                 }
@@ -75,7 +49,9 @@ class SubscriptionFetcher(private val context: Context) {
                 val notSupported = response.header("X-Hwid-Not-Supported")?.toBoolean() ?: false
                 val announceHeader = response.header("Announce")
 
-                val rawBody = response.body?.string().orEmpty()
+                val source = requireNotNull(response.body).source()
+                if (source.request(2_097_153L)) return@withContext FetchResult.Error("Подписка превышает 2 МиБ")
+                val rawBody = source.readUtf8()
                 val trimmed = rawBody.trim()
 
                 val textToParse = if (trimmed.startsWith("[") || trimmed.contains("proxies:") || trimmed.contains("://")) {
@@ -94,17 +70,13 @@ class SubscriptionFetcher(private val context: Context) {
                     announce = tryDecodeBase64(announce.removePrefix("base64:"))
                 }
 
-                val nodes = parseNodes(textToParse)
+                val nodes = parseNodes(textToParse).take(512)
 
                 if (nodes.isEmpty()) {
                     if (isLimit) {
-                        return@withContext FetchResult.Error(
-                            "Достигнут лимит устройств (1/1)!\n" +
-                            (announce ?: "Сервер отклонил привязку.") + "\n\n" +
-                            "👉 Укажите ваш HWID в Настройках или сбросьте привязку в Telegram-боте: @ruvpn"
-                        )
+                        return@withContext FetchResult.Error("Провайдер сообщил о лимите устройств. Обратитесь к нему для уточнения.")
                     } else if (textToParse.contains("Приложение не подходит")) {
-                        return@withContext FetchResult.Error("Провайдер требует эмуляцию INCY или HAPP.")
+                        return@withContext FetchResult.Error("Провайдер не поддерживает этот клиент.")
                     } else {
                         return@withContext FetchResult.Error("Сервер не вернул доступных узлов для подключения.")
                     }
@@ -112,7 +84,7 @@ class SubscriptionFetcher(private val context: Context) {
 
                 FetchResult.Success(
                     nodes = nodes,
-                    hwidUsed = hwid,
+                    hwidUsed = "",
                     isDeviceLimitReached = isLimit,
                     isHwidNotSupported = notSupported,
                     announce = announce
@@ -121,7 +93,7 @@ class SubscriptionFetcher(private val context: Context) {
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: IllegalArgumentException) {
-            FetchResult.Error("Проверьте ссылку на подписку. Она должна начинаться с https:// или http://.")
+            FetchResult.Error("Проверьте ссылку на подписку. Она должна начинаться с https:// без логина и пароля.")
         } catch (_: Exception) {
             FetchResult.Error("Не удалось загрузить подписку. Проверьте сеть и повторите попытку.")
         }
@@ -147,11 +119,11 @@ class SubscriptionFetcher(private val context: Context) {
         }
 
         val result = mutableListOf<Node>()
-        val lines = text.lines()
+        val lines = text.lineSequence().take(4096)
 
         for (line in lines) {
             val trimmed = line.trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            if (trimmed.length > 16384 || trimmed.isEmpty() || trimmed.startsWith("#")) continue
 
             try {
                 when {
@@ -163,7 +135,7 @@ class SubscriptionFetcher(private val context: Context) {
                 // skip malformed entries
             }
         }
-        return result
+        return result.filter(::supportedNode).take(512)
     }
 
     fun parseRemnawaveJson(jsonStr: String): List<Node> {
@@ -208,7 +180,7 @@ class SubscriptionFetcher(private val context: Context) {
                         if (server.isBlank() || server == "0.0.0.0") continue
 
                         val stream = ob.getAsJsonObject("streamSettings")
-                        val security = stream?.get("security")?.asString ?: "none"
+                        val security = stream?.get("security")?.asString ?: if (ob.getAsJsonObject("tls")?.get("enabled")?.asBoolean == true) "tls" else "none"
                         var pbk: String? = null
                         var sid: String? = null
                         var sni: String? = null
@@ -221,8 +193,8 @@ class SubscriptionFetcher(private val context: Context) {
                             sid = reality?.get("shortId")?.asString
                             fp = reality?.get("fingerprint")?.asString ?: "chrome"
                         } else if (security.equals("tls", ignoreCase = true)) {
-                            val tls = stream?.getAsJsonObject("tlsSettings")
-                            sni = tls?.get("serverName")?.asString ?: server
+                            val tls = stream?.getAsJsonObject("tlsSettings") ?: ob.getAsJsonObject("tls")
+                            sni = tls?.get("serverName")?.asString ?: tls?.get("server_name")?.asString ?: server
                             fp = tls?.get("fingerprint")?.asString ?: "chrome"
                         }
 
@@ -249,7 +221,7 @@ class SubscriptionFetcher(private val context: Context) {
                 }
             }
         } catch (_: Exception) {}
-        return list
+        return list.filter(::supportedNode).take(512)
     }
 
     private fun parseVless(uriString: String): Node? {
