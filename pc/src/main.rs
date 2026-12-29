@@ -24,7 +24,7 @@ fn main() -> eframe::Result<()> {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title(concat!("EROID VPN ", env!("CARGO_PKG_VERSION")))
             .with_inner_size(Vec2::new(400.0, 784.0))
-            .with_min_inner_size(Vec2::new(376.0, 520.0)),
+            .with_min_inner_size(Vec2::new(324.0, 360.0)),
         ..Default::default()
     };
 

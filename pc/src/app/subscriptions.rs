@@ -7,6 +7,7 @@ impl Subscription {
         Self {
             url,
             hwid: String::new(),
+            quota: None,
             node_count,
             error: None,
             announce: None,
@@ -148,6 +149,7 @@ impl AppSettings {
         match result {
             Ok(data) => {
                 self.replace_nodes(i, data.nodes);
+                self.subscriptions[i].quota = data.quota;
                 self.subscriptions[i].announce = data.announce;
                 self.subscriptions[i].error = data
                     .max_devices_reached
@@ -391,6 +393,7 @@ impl VpnApp {
                         }
                     });
                 }
+                if let Some(q)=&sub.quota { ui.colored_label(c.accent,q.label()); }
                 if sub.loading {
                     ui.colored_label(c.accent, "Загрузка…");
                 }
@@ -556,6 +559,7 @@ mod tests {
         s.apply_result(
             1,
             Ok(SubscriptionResult {
+                quota: None,
                 nodes: nodes(&["new"]),
                 announce: None,
                 max_devices_reached: false,

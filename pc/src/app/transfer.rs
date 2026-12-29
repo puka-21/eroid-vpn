@@ -13,6 +13,8 @@ struct Backup {
     platform: String,
     theme: String,
     routing: String,
+    #[serde(default)]
+    exclude: bool,
     sites: Vec<String>,
     apps: Vec<String>,
     geo_site: bool,
@@ -72,6 +74,7 @@ impl Backup {
                 AppTheme::TokyoNight => "TOKYO",
             }
             .into(),
+            exclude: c.traffic.exclude,
             routing: match t.mode {
                 TrafficMode::All => "ALL",
                 TrafficMode::Sites => "SITES",
@@ -187,6 +190,16 @@ impl Backup {
                 std::mem::take(&mut c.traffic.apps)
             },
             sites: self.sites,
+            exclude: if local {
+                self.exclude
+            } else {
+                c.traffic.exclude
+            },
+            assigned: if local {
+                Default::default()
+            } else {
+                std::mem::take(&mut c.traffic.assigned)
+            },
         };
         if c.traffic.mode != TrafficMode::All {
             s.mode = RunMode::Tun;

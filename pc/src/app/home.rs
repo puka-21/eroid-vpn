@@ -13,6 +13,7 @@ pub(super) struct Session {
     sampled: Option<Instant>,
     totals: Option<(u64, u64)>,
     rates: Option<(u64, u64)>,
+    history: std::collections::VecDeque<(u64, u64)>,
 }
 
 fn counters() -> Option<(u64, u64)> {
@@ -62,6 +63,12 @@ impl Session {
             }
             _ => None,
         };
+        if let Some(value) = self.rates {
+            self.history.push_back(value);
+            if self.history.len() > 60 {
+                self.history.pop_front();
+            }
+        }
         self.totals = totals;
         self.sampled = Some(now);
     }
@@ -175,9 +182,23 @@ impl VpnApp {
     }
     pub(super) fn render_main_screen(&mut self, ui: &mut egui::Ui, c: &ThemeColors, running: bool) {
         ui.spacing_mut().item_spacing.y = 7.;
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 328.), Sense::hover());
+        let compact = self.settings.options.compact;
+        let graph = running && self.session.mode == Some(RunMode::Tun);
+        let (r, _) = ui.allocate_exact_size(
+            vec2(
+                ui.available_width(),
+                if compact {
+                    236.
+                } else if graph {
+                    370.
+                } else {
+                    328.
+                },
+            ),
+            Sense::hover(),
+        );
         let p = ui.painter();
-        let center = pos2(r.center().x, r.top() + 110.);
+        let center = pos2(r.center().x, r.top() + if compact { 88. } else { 110. });
         let blocked = self.runner.blocked();
         let resp = ui
             .interact(
@@ -194,7 +215,11 @@ impl VpnApp {
                 "Подключить"
             });
         p.rect_filled(r, 22., c.surface);
-        let status = if blocked {
+        let recovering = self.recovery.as_ref().is_some_and(|v| v.recovering());
+        let backup = self.recovery.as_ref().is_some_and(|v| v.backup());
+        let status = if recovering {
+            "ПЕРЕПОДКЛЮЧЕНИЕ"
+        } else if blocked {
             "ТРАФИК ЗАБЛОКИРОВАН"
         } else if running {
             "ПОДКЛЮЧЕНО"
@@ -216,19 +241,27 @@ impl VpnApp {
             tint,
         );
         p.circle_filled(label.left_center() - vec2(9., 0.), 3., tint);
+        let anim = ui
+            .ctx()
+            .animate_bool_with_time(ui.id().with("power-state"), running, 0.38);
+        let hover =
+            ui.ctx()
+                .animate_bool_with_time(ui.id().with("power-hover"), resp.hovered(), 0.18);
+        let scale = if compact { 0.68 } else { 1. };
+        let radius = scale * (68. + 3. * anim);
         for i in 0..68 {
             let a = i as f32 * std::f32::consts::TAU / 68.;
             p.line_segment(
                 [
-                    center + Vec2::angled(a) * 71.,
-                    center + Vec2::angled(a + 0.032) * 71.,
+                    center + Vec2::angled(a + anim * 0.25) * radius,
+                    center + Vec2::angled(a + 0.032 + anim * 0.25) * radius,
                 ],
                 Stroke::new(1.0_f32, c.accent.gamma_multiply(0.3)),
             );
         }
         p.circle_stroke(
             center,
-            60.,
+            scale * (57. + 3. * anim),
             Stroke::new(
                 1.0_f32,
                 c.accent.gamma_multiply(if running { 0.55 } else { 0.25 }),
@@ -236,13 +269,19 @@ impl VpnApp {
         );
         p.circle_filled(
             center,
-            if resp.hovered() { 52. } else { 50.5 },
+            scale * (49. + 1.5 * anim + 2. * hover),
             if blocked { c.danger } else { c.accent },
         );
-        icon(p, center, Icon::Power, 56., Color32::from_rgb(14, 19, 12));
+        icon(
+            p,
+            center,
+            Icon::Power,
+            56. * scale,
+            Color32::from_rgb(14, 19, 12),
+        );
         let secs = self.session.start.map_or(0, |t| t.elapsed().as_secs());
         p.text(
-            center + vec2(0., 92.),
+            center + vec2(0., if compact { 65. } else { 92. }),
             Align2::CENTER_CENTER,
             format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60),
             bold(22.),
@@ -252,7 +291,9 @@ impl VpnApp {
             .settings
             .nodes
             .get(self.settings.selected_idx.unwrap_or(0));
-        let detail = if blocked {
+        let detail = if backup && running {
+            "Подключён резервный сервер"
+        } else if blocked {
             "Снять блокировку"
         } else if running {
             if self.session.mode != Some(self.settings.mode)
@@ -270,13 +311,60 @@ impl VpnApp {
         } else {
             "Нажмите, чтобы подключиться"
         };
-        p.text(
-            center + vec2(0., 120.),
-            Align2::CENTER_CENTER,
-            detail,
-            FontId::proportional(14.),
-            c.text_secondary,
-        );
+        if !compact {
+            p.text(
+                center + vec2(0., 120.),
+                Align2::CENTER_CENTER,
+                detail,
+                FontId::proportional(14.),
+                c.text_secondary,
+            );
+        }
+        if graph && self.session.history.len() > 1 {
+            let rect = Rect::from_min_max(
+                pos2(
+                    r.left() + 22.,
+                    r.bottom() - if compact { 64. } else { 111. },
+                ),
+                pos2(r.right() - 22., r.bottom() - if compact { 6. } else { 78. }),
+            );
+            let peak = self
+                .session
+                .history
+                .iter()
+                .map(|(x, y)| (*x).max(*y))
+                .max()
+                .unwrap_or(1)
+                .max(1) as f32;
+            for down in [true, false] {
+                let points = self
+                    .session
+                    .history
+                    .iter()
+                    .rev()
+                    .enumerate()
+                    .map(|(i, (x, y))| {
+                        let value = if down { *x } else { *y };
+                        pos2(
+                            rect.right() - i as f32 * rect.width() / 59.,
+                            rect.bottom() - rect.height() * value as f32 / peak,
+                        )
+                    })
+                    .collect();
+                let color = if down {
+                    c.accent
+                } else {
+                    Color32::from_rgb(113, 169, 255)
+                };
+                p.add(egui::Shape::line(
+                    points,
+                    Stroke::new(
+                        1.7_f32,
+                        color.gamma_multiply(if compact { 0.25 } else { 0.94 }),
+                    ),
+                ));
+            }
+        }
         p.hline(
             r.left() + 21.0..=r.right() - 21.,
             r.bottom() - 71.,
@@ -318,6 +406,9 @@ impl VpnApp {
         }
         if resp.clicked() {
             self.toggle_connection();
+        }
+        if compact {
+            return;
         }
         ui.horizontal(|ui| {
             ui.label(title("Профили", 17.));
@@ -407,7 +498,10 @@ impl VpnApp {
                 p,
                 r.left_center() + vec2(33., 11.),
                 r.width() - 72.,
-                &format!("Серверов — {}", sub.node_count),
+                &sub.quota
+                    .as_ref()
+                    .map(|q| q.label())
+                    .unwrap_or_else(|| format!("Серверов — {}", sub.node_count)),
                 FontId::proportional(13.),
                 c.text_secondary,
             );

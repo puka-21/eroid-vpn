@@ -342,6 +342,7 @@ pub fn parse_link(line: &str) -> Option<Node> {
 }
 
 pub struct SubscriptionResult {
+    pub quota: Option<crate::types::Quota>,
     pub nodes: Vec<Node>,
     pub announce: Option<String>,
     pub max_devices_reached: bool,
@@ -370,7 +371,7 @@ fn subscription_request(input: &str, hwid: &str) -> Result<ureq::Request, String
         .redirects(0)
         .build()
         .get(url.as_str())
-        .set("User-Agent", "EROID-VPN/1.4")
+        .set("User-Agent", "EROID-VPN/1.5")
         .timeout(std::time::Duration::from_secs(20));
     Ok(if hwid.is_empty() {
         req
@@ -393,6 +394,7 @@ pub fn fetch_and_parse_subscription(input: &str, hwid: &str) -> Result<Subscript
 }
 
 fn parse_subscription(input: &str, hwid: &str) -> Result<SubscriptionResult, String> {
+    let mut quota = None;
     let mut announce = None;
     let mut max_devices_reached = false;
 
@@ -409,6 +411,9 @@ fn parse_subscription(input: &str, hwid: &str) -> Result<SubscriptionResult, Str
                 "Перенаправление запрещено. Используйте конечный HTTPS-адрес подписки.".into(),
             );
         }
+        quota = resp
+            .header("subscription-userinfo")
+            .and_then(crate::types::Quota::parse);
         if let Some(ann) = resp.header("announce") {
             if let Some(stripped) = ann.strip_prefix("base64:") {
                 if let Some(decoded) = safe_b64decode(stripped) {
@@ -445,6 +450,7 @@ fn parse_subscription(input: &str, hwid: &str) -> Result<SubscriptionResult, Str
         let json_nodes = parse_remnawave_json(&content);
         if !json_nodes.is_empty() {
             return Ok(SubscriptionResult {
+                quota,
                 nodes: json_nodes,
                 announce,
                 max_devices_reached: false,
@@ -538,6 +544,7 @@ fn parse_subscription(input: &str, hwid: &str) -> Result<SubscriptionResult, Str
                 }
                 if !nodes.is_empty() {
                     return Ok(SubscriptionResult {
+                        quota,
                         nodes,
                         announce,
                         max_devices_reached,
@@ -584,6 +591,7 @@ fn parse_subscription(input: &str, hwid: &str) -> Result<SubscriptionResult, Str
         }
     } else {
         Ok(SubscriptionResult {
+            quota,
             nodes,
             announce,
             max_devices_reached,

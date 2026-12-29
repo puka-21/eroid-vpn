@@ -49,6 +49,11 @@ class QuickToggleActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState != null) return
+        if (getSharedPreferences("access",MODE_PRIVATE).getBoolean("lock",false)) {
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            finish()
+            return
+        }
         when (EroidVpnService.status.value) {
             VpnStatus.CONNECTED, VpnStatus.CONNECTING, VpnStatus.BLOCKED -> {
                 val stop = Intent(this, EroidVpnService::class.java).setAction(EroidVpnService.ACTION_STOP)

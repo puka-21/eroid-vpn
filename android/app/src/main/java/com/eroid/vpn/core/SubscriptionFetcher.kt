@@ -24,7 +24,7 @@ class SubscriptionFetcher() {
 
     internal fun request(url: String, hwid: String?): Request {
         require(subscriptionLink(url) && url.startsWith("https://"))
-        val builder = Request.Builder().url(url).header("User-Agent", "EROID-VPN/1.4")
+        val builder = Request.Builder().url(url).header("User-Agent", "EROID-VPN/1.5")
         if (!hwid.isNullOrEmpty()) {
             require(validHwid(hwid))
             builder.header("X-HWID", hwid)
@@ -87,7 +87,8 @@ class SubscriptionFetcher() {
                     hwidUsed = "",
                     isDeviceLimitReached = isLimit,
                     isHwidNotSupported = notSupported,
-                    announce = announce
+                    announce = announce,
+                    usage = Quota.parse(response.header("Subscription-Userinfo"))
                 )
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -336,7 +337,8 @@ class SubscriptionFetcher() {
             val hwidUsed: String,
             val isDeviceLimitReached: Boolean,
             val isHwidNotSupported: Boolean,
-            val announce: String? = null
+            val announce: String? = null,
+            val usage: Quota? = null
         ) : FetchResult()
 
         data class Error(val message: String) : FetchResult()

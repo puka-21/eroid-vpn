@@ -12,6 +12,15 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
+import android.app.KeyguardManager
+import android.os.Build
+import android.view.WindowManager
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.eroid.vpn.core.*
 import com.eroid.vpn.model.*
@@ -23,6 +32,60 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    val updateClient by lazy { UpdateClient(this) }
+    private val gate by lazy { getSharedPreferences("access",MODE_PRIVATE) }
+    var lockEnabled by mutableStateOf(false)
+        private set
+    private var locked by mutableStateOf(false)
+    private var requested:Boolean? = null
+    private var authPending=false
+    private var checked=false
+    private val unlock = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        authResult(it.resultCode==Activity.RESULT_OK)
+    }
+    private fun authResult(success:Boolean) {
+        authPending=false
+        val change=requested
+        requested=null
+        if(!success)return
+        if(change!=null) {
+            lockEnabled=change
+            gate.edit().putBoolean("lock",change).apply()
+            secureWindow()
+        }
+        locked=false
+    }
+    private fun secureWindow(){
+        if(lockEnabled) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+    @Suppress("DEPRECATION")
+    fun changeLock(value:Boolean?){
+        if(authPending)return
+        val km=getSystemService(KeyguardManager::class.java)
+        if (!km.isDeviceSecure){
+            toast("Сначала установите блокировку экрана в настройках Android")
+            return
+        }
+        authPending=true
+        requested=value
+        try{
+            if(Build.VERSION.SDK_INT>=30){
+                val prompt=android.hardware.biometrics.BiometricPrompt.Builder(this)
+                    .setTitle("Открыть EROID VPN")
+                    .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                        android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL).build()
+                prompt.authenticate(android.os.CancellationSignal(),mainExecutor,object:android.hardware.biometrics.BiometricPrompt.AuthenticationCallback(){
+                    override fun onAuthenticationSucceeded(result:android.hardware.biometrics.BiometricPrompt.AuthenticationResult){authResult(true)}
+                    override fun onAuthenticationError(code:Int,message:CharSequence){authResult(false)}
+                })
+            } else unlock.launch(requireNotNull(km.createConfirmDeviceCredentialIntent("EROID VPN","Подтвердите доступ")))
+        }catch(_:Exception){authResult(false);toast("Проверка доступа недоступна")}
+    }
+    override fun onStop(){
+        if(lockEnabled) locked=true
+        super.onStop()
+    }
     private val fetcher by lazy { SubscriptionFetcher() }
     private val prefs by lazy { PreferencesManager(this) }
     private val clipboard by lazy { getSystemService(ClipboardManager::class.java) }
@@ -82,7 +145,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { Client() }
+        lockEnabled=gate.getBoolean("lock",false)
+        locked=lockEnabled
+        secureWindow()
+        setContent {
+            if(locked) EroidVpnTheme {
+                Surface(Modifier.fillMaxSize()) {
+                    Column(verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
+                        Text("eroid.",fontSize=30.sp,color=MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.height(24.dp))
+                        Button({changeLock(null)}) { Text("Разблокировать") }
+                    }
+                }
+            } else Client()
+        }
     }
 
     @Composable
@@ -102,7 +178,8 @@ class MainActivity : ComponentActivity() {
         val profiles = settings.subscriptions
         val nodes = remember(profiles) { profiles.flatMap { it.servers } }
         val selected = nodes.getOrNull(settings.selectedNodeIndex)
-        val busy = loading || pinging
+        val measuring by EroidVpnService.measuring.collectAsState()
+        val busy = loading || pinging || measuring != null
 
         fun save(updated: AppSettings) {
             settings = updated
@@ -124,7 +201,7 @@ class MainActivity : ComponentActivity() {
                             is SubscriptionFetcher.FetchResult.Success -> {
                                 if (res.isDeviceLimitReached) errors[source.url] = "Достигнут лимит устройств."
                                 else errors.remove(source.url)
-                                source.copy(servers = res.nodes)
+                                source.copy(servers = res.nodes, usage = res.usage)
                             }
                             is SubscriptionFetcher.FetchResult.Error -> {
                                 errors[source.url] = res.message
@@ -164,6 +241,7 @@ class MainActivity : ComponentActivity() {
         }
 
         LaunchedEffect(Unit) {
+            if (!checked && settings.checkUpdates) {checked=true;updateClient.check()}
             refresh(profiles.filter { it.servers.isEmpty() }.map { it.url })
         }
         LaunchedEffect(Unit) {
@@ -173,19 +251,20 @@ class MainActivity : ComponentActivity() {
             }
         }
         BackHandler(page != Page.Home) { page = Page.Home }
-        EroidVpnTheme(settings.theme) {
+        EroidVpnTheme(settings.theme, settings.accent) {
             Shell(page, { if (it == Page.Servers) servers() else page = it },
                 scan = { scan = true; page = Page.Subscriptions }) {
                 when (page) {
                     Page.Home -> Dashboard(
                         status, active, selected, profiles, settings.selectedNodeIndex, pinging, busy,
-                        settings.core.traffic, activeTraffic,
+                        settings.core.traffic, activeTraffic,settings.core.fallback,
                         navigate = { if (it == Page.Servers) servers() else page = it },
                         ping = ::ping,
                         refresh = { refresh(profiles.map { it.url }) },
                         select = { i -> save(settings.copy(selectedNodeIndex = i)) },
                         toggle = {
                             when {
+                                measuring != null -> toast("Сначала завершите проверку скорости")
                                 status == VpnStatus.CONNECTED || status == VpnStatus.CONNECTING || status == VpnStatus.BLOCKED -> disconnect()
                                 status == VpnStatus.DISCONNECTING -> Unit
                                 settings.core.traffic.empty -> {
@@ -241,7 +320,7 @@ class MainActivity : ComponentActivity() {
                             toast("Настройки применены. Новых подписок — ${added.size}")
                         },
                     )
-                    Page.Traffic -> TrafficPanel(settings.core.traffic, activeTraffic) {
+                    Page.Traffic -> TrafficPanel(settings.core.traffic, activeTraffic, nodes) {
                         save(settings.copy(core = settings.core.copy(traffic = it)))
                     }
                     Page.Protection -> Protection(settings.core) { save(settings.copy(core = it)) }

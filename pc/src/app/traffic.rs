@@ -113,6 +113,7 @@ impl VpnApp {
     }
 
     pub(super) fn render_traffic(&mut self, ui: &mut egui::Ui, c: &ThemeColors, running: bool) {
+        let nodes = &self.settings.nodes;
         let traffic = &mut self.settings.core_config.traffic;
         let editor = &mut self.traffic;
         let before = traffic.clone();
@@ -138,7 +139,11 @@ impl VpnApp {
                     }
                 }
             });
-            let hint = match traffic.mode {
+            if traffic.mode==TrafficMode::Apps {
+            ui.checkbox(&mut traffic.exclude,"Всё через VPN, кроме выбранных приложений");
+        }
+        let hint = match traffic.mode {
+            TrafficMode::Apps if traffic.exclude => "Отмеченные программы подключатся напрямую. Остальные — через VPN.",
                 TrafficMode::All => "Обычный режим с учётом ваших исключений. Режим TUN или прокси выбирается в настройках маршрутизации.",
                 TrafficMode::Apps => "VPN для программ с выбранными именами .exe. Остальные подключатся напрямую.",
                 TrafficMode::Sites => "VPN для выбранных доменов и их поддоменов. Остальной трафик идёт напрямую. Если браузер скрывает домен, выберите сам браузер в разделе «Приложения».",
@@ -193,17 +198,27 @@ impl VpnApp {
                 }
                 if let Some(err) = editor.error {
                     ui.colored_label(c.warning, err);
-                } else if values.is_empty() {
+                } else if values.is_empty() && !(apps && traffic.exclude) {
                     ui.colored_label(c.warning, "Чтобы подключиться, заполните список.");
                 }
                 values.retain(|value| {
-                    ui.horizontal(|ui| {
-                        let remove = ui.button("Убрать").clicked();
-                        ui.add(egui::Label::new(RichText::new(value).color(c.accent)).truncate())
+                    let keep = ui
+                        .horizontal(|ui| {
+                            let remove = ui.button("Убрать").clicked();
+                            ui.add(
+                                egui::Label::new(RichText::new(value).color(c.accent)).truncate(),
+                            )
                             .on_hover_text(value);
-                        !remove
-                    })
-                    .inner
+                            !remove
+                        })
+                        .inner;
+                    if apps && !traffic.exclude && keep {
+                        super::advanced::server_picker(ui, value, nodes, &mut traffic.assigned);
+                    }
+                    if apps && !keep {
+                        traffic.assigned.remove(value);
+                    }
+                    keep
                 });
                 if apps {
                     ui.separator();

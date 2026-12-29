@@ -39,7 +39,7 @@ internal fun Action(label: String, enabled: Boolean = true, color: Color = Local
 }
 
 @Composable
-private fun Choice(label: String, choices: List<String>, onSelect: (Int) -> Unit) {
+internal fun Choice(label: String, choices: List<String>, onSelect: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         OutlinedButton({ open = true },Modifier.fillMaxWidth(),shape = RoundedCornerShape(10.dp),
@@ -101,6 +101,7 @@ fun Subscriptions(profiles: List<SubscriptionProfile>, errors: Map<String,String
                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
                     if (!source.hwid.isNullOrEmpty()) Action("Отключить отправку HWID", !busy) { setHwid(source, "") }
                 }
+                source.usage?.let { Text(it.label(),fontSize=13.sp,color=c.primary) }
                 errors[source.url]?.let { msg ->
                     Text(msg,color = c.pingBad,fontSize = 13.sp)
                     if (source.servers.isNotEmpty()) Text("Сохранены прежние серверы",fontSize = 13.sp,color = c.secondaryText)
@@ -145,6 +146,7 @@ fun ServerList(profiles: List<SubscriptionProfile>, current: Int, filter: String
     }
     Column(Modifier.fillMaxSize().padding(top = 14.dp),verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Heading("Серверы · ${visible.size}")
+        if (profiles.any { it.servers.isNotEmpty() }) SpeedControls(current,profiles.sumOf { it.servers.size },busy)
         if (profiles.none { it.servers.isNotEmpty() }) {
             LinkRow(Icons.Outlined.Link,"Подписки","Добавить или обновить серверы",add)
         } else {
@@ -168,13 +170,17 @@ fun ServerList(profiles: List<SubscriptionProfile>, current: Int, filter: String
                         border = BorderStroke(1.dp,if (chosen) c.primary.copy(.45f) else c.border)) {
                         Row(Modifier.padding(14.dp),verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Column(Modifier.weight(1f)) {
-                                Text(node.name,fontSize = 15.sp,fontWeight = FontWeight.Bold,maxLines = 2,
+                                val (code,label) = serverLabel(node.name)
+                            Text((if (code.isEmpty()) "" else flag(code)+"  ")+label,fontSize = 15.sp,fontWeight = FontWeight.Bold,maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,color = if (chosen) c.primary else c.primaryText)
                                 Text(node.protocol + if (profiles.size>1) "  ·  Подписка ${source+1}" else "",
                                     color = c.secondaryText,fontSize = 13.sp)
                             }
-                            val ms = node.pingMs
-                            Text(ms?.let { "$it мс" } ?: "—",color = when { ms == null -> c.textMuted; ms < 120 -> c.pingGood; else -> c.pingMedium })
+                            val scores by com.eroid.vpn.service.EroidVpnService.results.collectAsState()
+                        val ms = node.pingMs
+                            Column(horizontalAlignment=Alignment.End) {
+                        scores[remember(node) { node.key() }]?.let { Text(if (it<0) "Сбой" else "%.1f Мбит/с".format(it),fontSize=12.sp,color=if(it<0)c.pingBad else c.primary) }
+                        Text(ms?.let { "$it мс" } ?: "—",color = when { ms == null -> c.textMuted; ms < 120 -> c.pingGood; else -> c.pingMedium }) }
                         }
                     }
                 }
@@ -201,6 +207,7 @@ fun SettingsPanel(settings: AppSettings, save: (AppSettings) -> Unit, navigate: 
             Text("Тема оформления",fontWeight = FontWeight.Bold)
             Choice(settings.theme.displayName,AppTheme.entries.map { it.displayName }) { save(settings.copy(theme = AppTheme.entries[it])) }
         }
+        AdvancedSettings(settings,save)
         Convenience(settings, busy, restore)
         Panel {
             Text("Конфиденциальность",fontWeight = FontWeight.Bold)
@@ -213,7 +220,7 @@ fun SettingsPanel(settings: AppSettings, save: (AppSettings) -> Unit, navigate: 
 }
 
 @Composable
-private fun Toggle(label: String, checked: Boolean, change: (Boolean) -> Unit) {
+internal fun Toggle(label: String, checked: Boolean, change: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(label,Modifier.weight(1f),fontSize = 14.sp)
         Switch(checked,change)
@@ -226,6 +233,7 @@ fun Protection(core: CoreConfig, save: (CoreConfig) -> Unit) {
         Heading("Маршрутизация и защита")
         Panel {
             Text("Правила маршрутизации",fontWeight = FontWeight.Bold)
+            Toggle("Блокировать рекламу и трекеры через DNS",core.enableAdBlock) {save(core.copy(enableAdBlock=it))}
             if (core.traffic.mode != TrafficMode.ALL) {
                 Text("Исключения действуют только в режиме «Весь трафик».", color = LocalThemeColors.current.secondaryText)
             } else {

@@ -430,14 +430,16 @@ pub fn server(
         } else {
             &name
         };
-        if let Some(prefix) = code {
-            p.text(
-                r.left_center() + vec2(26., 0.),
-                Align2::CENTER_CENTER,
-                prefix,
-                bold(13.),
-                c.text_secondary,
-            );
+        if let Some(prefix) = code.or_else(|| super::flags::detect(&name)) {
+            if !super::flags::draw(p, r.left_center() + vec2(26., 0.), prefix) {
+                p.text(
+                    r.left_center() + vec2(26., 0.),
+                    Align2::CENTER_CENTER,
+                    prefix,
+                    bold(13.),
+                    c.text_secondary,
+                );
+            }
         } else {
             icon(
                 p,

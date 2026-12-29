@@ -1,0 +1,175 @@
+package com.eroid.vpn.ui
+
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.VpnService
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.eroid.vpn.MainActivity
+import com.eroid.vpn.core.*
+import com.eroid.vpn.model.*
+import com.eroid.vpn.service.EroidVpnService
+import com.eroid.vpn.ui.theme.LocalThemeColors
+
+private val countries = mapOf(
+    "DE" to "germany|германия|berlin|frankfurt",
+    "NL" to "netherlands|нидерланды|амстердам|amsterdam|holland",
+    "FI" to "finland|финляндия|helsinki",
+    "RU" to "russia|россия|москва|moscow",
+    "US" to "united states|сша|usa|new york",
+    "GB" to "united kingdom|великобритания|london|england|uk",
+    "JP" to "japan|япония|tokyo",
+    "FR" to "france|франция|paris",
+    "IT" to "italy|италия",
+    "PL" to "poland|польша|warsaw",
+    "SE" to "sweden|швеция|stockholm",
+    "CH" to "switzerland|швейцария|zurich",
+    "TR" to "turkey|türkiye|турция|istanbul",
+    "AT" to "austria|австрия|vienna",
+    "ES" to "spain|испания|madrid",
+    "BE" to "belgium|бельгия",
+    "DK" to "denmark|дания",
+    "UA" to "ukraine|украина",
+    "NO" to "norway|норвегия",
+    "EE" to "estonia|эстония",
+    "LV" to "latvia|латвия",
+    "LT" to "lithuania|литва",
+    "IE" to "ireland|ирландия",
+    "RO" to "romania|румыния",
+    "BG" to "bulgaria|болгария",
+    "HU" to "hungary|венгрия",
+    "AM" to "armenia|армения",
+    "LU" to "luxembourg|люксембург",
+    "ID" to "indonesia|индонезия"
+)
+internal fun country(name:String):String {
+    val lower=name.lowercase()
+    return countries.entries.firstOrNull { (_,names) -> names.split('|').any {
+        lower.startsWith(it) && lower.getOrNull(it.length)?.isLetter() != true
+    } }?.key.orEmpty()
+}
+internal fun flag(code:String):String {
+    if(code.length!=2 || !code.all { it in 'A'..'Z' }) return ""
+    return (if(code=="UK") "GB" else code).map { String(Character.toChars(0x1f1e6+it.code-65)) }.joinToString("")
+}
+@Composable
+internal fun RateChart(speed:Pair<Long,Long>?) {
+    val c = LocalThemeColors.current
+    val current by rememberUpdatedState(speed)
+    val points=remember { mutableStateListOf<Pair<Long,Long>>() }
+    LaunchedEffect(Unit){
+        while(true){
+            current?.let { points.add(it) }
+            if(points.size>60) points.removeAt(0)
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+    Canvas(Modifier.fillMaxWidth().padding(vertical=10.dp).height(42.dp)){
+        val max=points.maxOfOrNull { maxOf(it.first,it.second) }?.coerceAtLeast(1L) ?: 1L
+        drawLine(c.border,Offset(0f,size.height),Offset(size.width,size.height),1.dp.toPx())
+        for(down in listOf(true,false)){
+            fun pos(i:Int):Offset {
+                val value=if(down)points[i].first else points[i].second
+                return Offset(size.width*(1-(points.lastIndex-i)/59f),size.height*(1f-value.toFloat()/max))
+            }
+            for(i in 1 until points.size) drawLine(if(down)c.primary else Color(0xFF71A9FF),pos(i-1),pos(i),1.8.dp.toPx())
+        }
+    }
+}
+@Composable
+internal fun ServerChoice(nodes:List<Node>,id:String?,default:String,save:(String?)->Unit){
+    val keys=remember(nodes){nodes.map { it.key() }}
+    val names=remember(nodes){listOf(default)+nodes.mapIndexed { i,n -> "${i+1} · ${n.name}" }}
+    val label=if(id==null)default else names.getOrNull(keys.indexOf(id).takeIf{it>=0}?.plus(1) ?: -1) ?: "Сервер удалён — выберите другой"
+    Choice(label,names) { save(keys.getOrNull(it-1)) }
+}
+@Composable
+internal fun SpeedControls(current:Int,count:Int,busy:Boolean){
+    val context=LocalContext.current
+    val progress by EroidVpnService.measuring.collectAsState()
+    val status by EroidVpnService.status.collectAsState()
+    val idle=status==VpnStatus.DISCONNECTED||status==VpnStatus.ERROR
+    var confirm by remember { mutableStateOf(false) }
+    fun test(i:Int){
+        confirm=false
+        val intent=Intent(context,EroidVpnService::class.java).setAction(EroidVpnService.ACTION_TEST).putExtra("index",i)
+        runCatching { ContextCompat.startForegroundService(context,intent) }.onFailure {
+            android.widget.Toast.makeText(context,"Не удалось начать проверку",android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    if (progress!=null) {
+        Row(verticalAlignment=Alignment.CenterVertically){
+            Text(progress.orEmpty(),Modifier.weight(1f))
+            Action("Остановить") { context.startService(Intent(context,EroidVpnService::class.java).setAction(EroidVpnService.ACTION_STOP)) }
+        }
+    } else Action("Скорость через VPN",!busy) { confirm=true }
+    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Проверка скорости")},
+        text={Text(if(idle) "Через каждый сервер загрузится 4 МиБ с Cloudflare или GitHub. Для всех серверов — ${count*4} МиБ. Используется трафик устройства и сервера."
+        else "Чтобы проверить серверы по очереди, сначала отключите VPN.")},
+        confirmButton={ if(idle) Column { TextButton({test(current)}){Text("Выбранный сервер")}; if(count>1)TextButton({test(-1)}){Text("Все серверы")} } },
+        dismissButton={TextButton({confirm=false}){Text("Закрыть")}})
+}
+@Composable
+internal fun AdvancedSettings(s:AppSettings,save:(AppSettings)->Unit){
+    val c=LocalThemeColors.current
+    val host=LocalContext.current as MainActivity
+    val nodes=remember(s.subscriptions){s.subscriptions.flatMap{ it.servers }}
+    Panel {
+        Text("Цвет акцента",fontWeight=FontWeight.Bold)
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            for(value in listOf(0xFFB2FF66L,0xFF45DFFCL,0xFFFFAC63L,0xFFC799FFL,0xFFFF7299L,0xFFFFFFFFL)){
+                Box(Modifier.size(32.dp).clip(CircleShape).background(Color(value)).clickable { save(s.copy(accent=value)) },
+                    contentAlignment=Alignment.Center){ if(s.accent==value) Text("✓",color=Color.Black) }
+            }
+        }
+        TextButton({save(s.copy(accent=0L))}) {Text("Использовать цвет темы")}
+    }
+    Panel{
+        Text("Соединение",fontWeight=FontWeight.Bold)
+        Toggle("Автопереподключение",s.core.reconnect){save(s.copy(core=s.core.copy(reconnect=it)))}
+        Text("Резервный сервер",fontSize=14.sp)
+        ServerChoice(nodes,s.core.fallback,"Не использовать"){save(s.copy(core=s.core.copy(fallback=it)))}
+        Text("Обе функции используют проверку через Cloudflare (при сбое — GitHub) каждые 30 с. Две ошибки подряд запускают восстановление. Изменения применятся при следующем подключении.",fontSize=13.sp,color=c.secondaryText)
+        Toggle("Блокировать рекламу и трекеры через DNS",s.core.enableAdBlock){save(s.copy(core=s.core.copy(enableAdBlock=it)))}
+        var report by remember { mutableStateOf("") }
+        Action("Диагностика подключения"){
+            val node=nodes.getOrNull(s.selectedNodeIndex)
+            val cm=host.getSystemService(ConnectivityManager::class.java)
+            val profilesOk=node!=null && runCatching{ ConfigGenerator().generateJson(node,s.core,null,nodes) }.isSuccess
+            report=listOf(
+                if(cm.activeNetwork==null)"Нет активной сети" else "Сеть доступна",
+                if(runCatching { VpnService.prepare(host)==null }.getOrDefault(false)) "VPN разрешён" else "Подтвердите системный запрос VPN",
+                if(profilesOk)"Профиль и правила проверены" else "Проверьте сервер, DNS и назначения приложений",
+                if(EroidVpnService.status.value==VpnStatus.CONNECTED)"Служба активна" else "Туннель не активен"
+            ).joinToString("\n")
+        }
+        if(report.isNotEmpty()) Text(report,fontSize=14.sp)
+    }
+    Panel {
+        Text("Доступ к приложению",fontWeight=FontWeight.Bold)
+        Toggle("Системный PIN или биометрия",host.lockEnabled){host.changeLock(it)}
+        Text("Повторная проверка при запуске и возврате из фона. VPN продолжает работать.",fontSize=13.sp,color=c.secondaryText)
+    }
+    Panel {
+        Text("Обновления · 1.5.0",fontWeight=FontWeight.Bold)
+        Toggle("Загружать из GitHub при запуске",s.checkUpdates){save(s.copy(checkUpdates=it)); if(it)host.updateClient.check()}
+        Text(host.updateClient.message,fontSize=13.sp,color=c.secondaryText)
+        if(host.updateClient.ready) Action("Установить обновление"){host.updateClient.install()}
+        else Action("Проверить обновления",!host.updateClient.busy){host.updateClient.check()}
+    }
+}

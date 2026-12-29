@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$Directory,
-    [ValidateSet('EROID-VPN-1.4.0.exe','EROID-VPN-1.4.0-arm.apk','EROID-VPN-1.4.0.apk','SHA256SUMS.txt')]
+    [ValidateSet('EROID-VPN-1.5.0.exe','EROID-VPN-1.5.0-arm.apk','EROID-VPN-1.5.0.apk','SHA256SUMS.txt')]
     [string]$Artifact
 )
 
@@ -23,11 +23,21 @@ if ($cms.SignerInfos.Count -ne 1 -or $null -eq $cms.SignerInfos[0].Certificate -
 }
 # The certificate is pinned above. No change to local trust stores is needed.
 $cms.CheckSignature($true)
+$mobileSignature = Join-Path $directoryPath 'BUILD-INFO.sig'
+if (Test-Path -LiteralPath $mobileSignature) {
+    $rsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($cms.SignerInfos[0].Certificate)
+    try {
+        $mobile = [IO.File]::ReadAllBytes($mobileSignature)
+        if (-not $rsa.VerifyData($content,$mobile,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)) {
+            throw 'Invalid mobile update signature'
+        }
+    } finally { $rsa.Dispose() }
+} elseif (-not $Artifact) { throw 'Missing BUILD-INFO.sig' }
 $info = [Text.Encoding]::UTF8.GetString($content) | ConvertFrom-Json
-if ($info.version -ne '1.4.0' -or $info.commit -notmatch '^[a-f0-9]{40}$') {
+if ($info.version -ne '1.5.0' -or $info.commit -notmatch '^[a-f0-9]{40}$') {
     throw 'Invalid release metadata'
 }
-$names = @('EROID-VPN-1.4.0.exe','EROID-VPN-1.4.0-arm.apk','EROID-VPN-1.4.0.apk','SHA256SUMS.txt')
+$names = @('EROID-VPN-1.5.0.exe','EROID-VPN-1.5.0-arm.apk','EROID-VPN-1.5.0.apk','SHA256SUMS.txt')
 if ($Artifact) { $names = @($Artifact) }
 foreach ($name in $names) {
     $file = Join-Path $directoryPath $name

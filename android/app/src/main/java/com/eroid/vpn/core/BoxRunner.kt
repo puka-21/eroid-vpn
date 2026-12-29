@@ -106,6 +106,8 @@ class BoxRunner(private val context: Context) {
         com.eroid.vpn.service.EroidVpnService.log(msg)
     }
 
+    fun resetNetwork() { runCatching { commandServer?.resetNetwork() } }
+
     suspend fun stop() {
         runCatching { client?.disconnect() }
         client = null

@@ -25,7 +25,7 @@ data class SettingsTransfer(
     val routing: String, val sites: List<String>, val apps: List<String>,
     val geoSite: Boolean, val geoIp: Boolean, val adBlock: Boolean,
     val bypass: List<String>, val dns: String, val fingerprint: String,
-    val links: List<String>, val android: AndroidOptions? = null
+    val links: List<String>, val android: AndroidOptions? = null, val exclude: Boolean = false
 ) {
     data class AndroidOptions(val mtu: Int, val stack: String, val blockQuic: Boolean, val dnsDirect: String)
 
@@ -37,7 +37,8 @@ data class SettingsTransfer(
         val traffic = Traffic(
             mode = if (!local && mode == TrafficMode.APPS) old.traffic.mode else mode,
             apps = if (local) apps.distinct() else old.traffic.apps,
-            sites = sites.distinct()
+            sites = sites.distinct(), exclude = if(local) exclude else old.traffic.exclude,
+            assigned = if(local) emptyMap() else old.traffic.assigned
         )
         val core = old.copy(
             traffic = traffic, enableGeoSiteRu = geoSite, enableGeoIpRu = geoIp, enableAdBlock = adBlock,
@@ -60,7 +61,7 @@ data class SettingsTransfer(
                 c.traffic.mode.name, c.traffic.sites, c.traffic.apps, c.enableGeoSiteRu,
                 c.enableGeoIpRu, c.enableAdBlock, c.customBypassDomains, c.dnsRemote, c.utlsFingerprint,
                 if (includeLinks) settings.subscriptions.map { it.url }.filter(::subscriptionLink).distinct() else emptyList(),
-                AndroidOptions(c.mtu, c.stack, c.blockQuic, c.dnsDirect))
+                AndroidOptions(c.mtu, c.stack, c.blockQuic, c.dnsDirect), exclude = c.traffic.exclude)
             return transferGson.toJson(transfer).also { parse(it) }
         }
 

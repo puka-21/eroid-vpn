@@ -184,15 +184,16 @@ fn apply_selection(config: &mut Value, traffic: &Traffic) {
     }
     routes.push(json!({"ip_is_private":true, "outbound":"direct"}));
     let mut dns_rules = vec![];
+    let excluding = traffic.mode == TrafficMode::Apps && traffic.exclude;
     if !traffic.empty() {
         let mut dns_match = matcher.clone();
         dns_match["server"] = json!("dns-remote");
         dns_rules.push(dns_match);
-        matcher["outbound"] = json!("proxy-out");
+        matcher["outbound"] = json!(if excluding { "direct" } else { "proxy-out" });
         routes.push(matcher);
     }
     config["route"]["rules"] = json!(routes);
-    config["route"]["final"] = json!("direct");
+    config["route"]["final"] = json!(if excluding { "proxy-out" } else { "direct" });
     config["dns"]["rules"] = json!(dns_rules);
     // The Windows DNS Client service may own DNS packets on behalf of a
     // selected app. Never send those queries to the direct resolver.
@@ -299,7 +300,65 @@ pub fn generate_singbox_config(
     } else {
         apply_selection(&mut config, &core_cfg.traffic);
     }
+    if core_cfg.enable_adblock {
+        let domains:Vec<_>="doubleclick.net googleadservices.com googlesyndication.com googletagservices.com adservice.google.com google-analytics.com analytics.google.com app-measurement.com ads.yahoo.com ads.twitter.com ads.linkedin.com adfox.ru an.yandex.ru mc.yandex.ru mc.yandex.com metrika.yandex.ru ads.adfox.ru adriver.ru ad.mail.ru top.mail.ru pixel.vk.com ads.vk.com top-fwz1.mail.ru criteo.com criteo.net hotjar.com hotjar.io mouseflow.com scorecardresearch.com quantserve.com taboola.com outbrain.com adnxs.com rubiconproject.com pubmatic.com openx.net adsrvr.org smartadserver.com adform.net casalemedia.com adsymptotic.com amazon-adsystem.com unityads.unity3d.com ads.unity.com applovin.com applvn.com ads.mopub.com adcolony.com inmobi.com vungle.com chartboost.com analytics.tiktok.com app.adjust.com api.amplitude.com api.mixpanel.com api.segment.io".split_whitespace().collect();
+        let mut rules = config["dns"]["rules"]
+            .take()
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        rules.insert(
+            0,
+            json!({"domain_suffix":domains,"action":"reject","method":"default"}),
+        );
+        config["dns"]["rules"] = json!(rules);
+    }
     config
+}
+
+pub fn routed(s: &crate::types::AppSettings, node: &Node) -> Result<Value, String> {
+    if !supported_node(node) || !valid_dns(&s.dns) || s.core_config.traffic.empty() {
+        return Err("Проверьте сервер, DNS и выбор приложений".into());
+    }
+    let mut cfg = generate_singbox_config(node, s.mode, s.port, &s.dns, &s.core_config);
+    let t = &s.core_config.traffic;
+    if t.mode == TrafficMode::Apps && !t.exclude && !t.assigned.is_empty() {
+        let mut grouped = std::collections::BTreeMap::<String, Vec<String>>::new();
+        for app in &t.apps {
+            if let Some(key) = t.assigned.get(app) {
+                grouped.entry(key.clone()).or_default().push(app.clone());
+            }
+        }
+        let by_key: std::collections::HashMap<_, _> =
+            s.nodes.iter().map(|n| (n.key(), n)).collect();
+        for (i, (key, apps)) in grouped.into_iter().enumerate() {
+            let n = by_key
+                .get(&key)
+                .filter(|n| supported_node(n))
+                .ok_or_else(|| {
+                    "Назначенный сервер исчез. Выберите его заново в разделе «Трафик».".to_owned()
+                })?;
+            let tag = format!("app-{i}");
+            let mut item = n.config.clone();
+            item["tag"] = json!(tag);
+            let section = if n.node_type == NodeType::Endpoint {
+                "endpoints"
+            } else {
+                "outbounds"
+            };
+            if cfg[section].is_null() {
+                cfg[section] = json!([]);
+            }
+            cfg[section].as_array_mut().unwrap().push(item);
+            let rules = cfg["route"]["rules"].as_array_mut().unwrap();
+            let index = rules.len() - 1;
+            rules.insert(
+                index,
+                json!({"process_path_regex":process_patterns(&apps),"outbound":tag}),
+            );
+        }
+    }
+    Ok(cfg)
 }
 
 #[cfg(test)]
@@ -345,6 +404,7 @@ mod tests {
             mode: TrafficMode::Sites,
             sites: vec!["vk.com".into(), "example.ru".into()],
             apps: vec!["other.exe".into()],
+            ..Default::default()
         });
         let rules = cfg["route"]["rules"].as_array().unwrap();
         assert_eq!(cfg["route"]["final"], "direct");

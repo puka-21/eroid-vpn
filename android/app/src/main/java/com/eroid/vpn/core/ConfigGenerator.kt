@@ -10,7 +10,7 @@ class ConfigGenerator {
 
     private val gson = GsonBuilder().setPrettyPrinting().create()
 
-    fun generateJson(node: Node, core: CoreConfig, rulesDir: File? = null): String {
+    fun generateJson(node: Node, core: CoreConfig, rulesDir: File? = null, available: List<Node> = emptyList()): String {
         val traffic = core.traffic
         require(!traffic.empty) { "Список для VPN пуст" }
         require(supportedNode(node)) { "Требуется защищённый профиль. Для VLESS включите TLS или Reality." }
@@ -62,6 +62,15 @@ class ConfigGenerator {
                 }
             }
             addProperty("strategy", "ipv4_only")
+        }
+        if (core.enableAdBlock) {
+            val blocked = JsonArray()
+            blocked.add(JsonObject().apply {
+                addProperty("action","reject")
+                add("domain_suffix",gson.toJsonTree("doubleclick.net googleadservices.com googlesyndication.com googletagservices.com adservice.google.com google-analytics.com analytics.google.com app-measurement.com ads.yahoo.com ads.twitter.com ads.linkedin.com adfox.ru an.yandex.ru mc.yandex.ru mc.yandex.com metrika.yandex.ru ads.adfox.ru adriver.ru ad.mail.ru top.mail.ru pixel.vk.com ads.vk.com top-fwz1.mail.ru criteo.com criteo.net hotjar.com hotjar.io mouseflow.com scorecardresearch.com quantserve.com taboola.com outbrain.com adnxs.com rubiconproject.com pubmatic.com openx.net adsrvr.org smartadserver.com adform.net casalemedia.com adsymptotic.com amazon-adsystem.com unityads.unity3d.com ads.unity.com applovin.com applvn.com ads.mopub.com adcolony.com inmobi.com vungle.com chartboost.com analytics.tiktok.com app.adjust.com api.amplitude.com api.mixpanel.com api.segment.io".split(' ')))
+            })
+            dns.getAsJsonArray("rules")?.let { blocked.addAll(it) }
+            dns.add("rules",blocked)
         }
         root.add("dns", dns)
 
@@ -186,6 +195,26 @@ class ConfigGenerator {
                         add("domain_suffix", gson.toJsonTree(traffic.sites))
                         addProperty("outbound", "proxy")
                     })
+                }
+                if (traffic.mode == TrafficMode.APPS && !traffic.exclude && traffic.assigned.isNotEmpty()) {
+                    val byKey = available.associateBy { it.key() }
+                    val groups = traffic.apps.filter { it in traffic.assigned }.groupBy { traffic.assigned.getValue(it) }
+                    groups.entries.forEachIndexed { index, (id, apps) ->
+                        val assigned = requireNotNull(byKey[id]) { "Назначенный сервер исчез" }
+                        require(supportedNode(assigned))
+                        val tag = "app-$index"
+                        if (assigned.type == NodeType.WIREGUARD) {
+                            val item = com.google.gson.JsonParser.parseString(generateJson(assigned, core.copy(traffic = Traffic()))).asJsonObject
+                                .getAsJsonArray("endpoints")[0].asJsonObject
+                            item.addProperty("tag",tag)
+                            if (!root.has("endpoints")) root.add("endpoints",JsonArray())
+                            root.getAsJsonArray("endpoints").add(item)
+                        } else outbounds.add(buildNodeOutbound(assigned,core).apply { addProperty("tag",tag) })
+                        rules.add(JsonObject().apply {
+                            add("package_name",gson.toJsonTree(apps))
+                            addProperty("outbound",tag)
+                        })
+                    }
                 }
                 add("rules", rules)
                 addProperty("final", if (traffic.mode == TrafficMode.SITES) "direct" else "proxy")

@@ -13,9 +13,10 @@ val LocalThemeColors = staticCompositionLocalOf { getThemeColors(AppTheme.NORDIC
 @Composable
 fun EroidVpnTheme(
     appTheme: AppTheme = AppTheme.NORDIC,
+    accent: Long = 0,
     content: @Composable () -> Unit
 ) {
-    val themeColors = getThemeColors(appTheme)
+    val themeColors = getThemeColors(appTheme).let { if (accent == 0L) it else it.copy(primary = androidx.compose.ui.graphics.Color(accent)) }
     val colorScheme = darkColorScheme(
         primary = themeColors.primary,
         background = themeColors.background,

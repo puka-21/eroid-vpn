@@ -68,17 +68,19 @@ enum class TrafficMode(val title: String) {
 data class Traffic(
     val mode: TrafficMode = TrafficMode.ALL,
     val apps: List<String> = emptyList(),
-    val sites: List<String> = emptyList()
+    val sites: List<String> = emptyList(),
+    val exclude: Boolean = false,
+    val assigned: Map<String,String> = emptyMap()
 ) : Serializable {
     val summary: String get() = when (mode) {
         TrafficMode.ALL -> mode.title
-        TrafficMode.APPS -> "Только приложения · ${apps.size}"
+        TrafficMode.APPS -> if (exclude) "Кроме приложений · ${apps.size}" else "Только приложения · ${apps.size}"
         TrafficMode.SITES -> "Только сайты · ${sites.size}"
     }
 
     val empty: Boolean get() = when (mode) {
         TrafficMode.ALL -> false
-        TrafficMode.APPS -> apps.isEmpty()
+        TrafficMode.APPS -> !exclude && apps.isEmpty()
         TrafficMode.SITES -> sites.isEmpty()
     }
 }
@@ -90,6 +92,8 @@ data class CoreConfig(
     var mtu: Int = 1420,
     var enableGeoSiteRu: Boolean = false,
     var enableGeoIpRu: Boolean = false,
+    var reconnect: Boolean = false,
+    var fallback: String? = null,
     var enableAdBlock: Boolean = false,
     var blockQuic: Boolean = true,
     var dnsRemote: String = "8.8.8.8",
@@ -100,10 +104,13 @@ data class CoreConfig(
 data class SubscriptionProfile(
     val url: String,
     val servers: List<Node> = emptyList(),
-    val hwid: String? = null
+    val hwid: String? = null,
+    val usage: Quota? = null
 ) : Serializable
 
 data class AppSettings(
+    val accent: Long = 0,
+    val checkUpdates: Boolean = false,
     var subscriptionUrl: String = "",
     var selectedNodeIndex: Int = 0,
     var theme: AppTheme = AppTheme.NORDIC,

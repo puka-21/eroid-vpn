@@ -1,6 +1,8 @@
 package com.eroid.vpn.ui
 
 import androidx.compose.foundation.*
+import androidx.compose.animation.core.*
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -128,7 +130,7 @@ private fun Rate(label: String, bytes: Long?, right: Boolean) {
 
 @Composable
 private fun Connection(status: VpnStatus, selected: Node?, active: Node?, traffic: Traffic,
-                       activeTraffic: Traffic?, toggle: () -> Unit) {
+                       activeTraffic: Traffic?, backupId: String?, toggle: () -> Unit) {
     val c = LocalThemeColors.current
     val connected = status == VpnStatus.CONNECTED
     val blocked = status == VpnStatus.BLOCKED
@@ -162,10 +164,23 @@ private fun Connection(status: VpnStatus, selected: Node?, active: Node?, traffi
             Text(label,fontSize = 11.sp,lineHeight = 16.sp,letterSpacing = .8.sp,fontWeight = FontWeight.Bold,color = tint)
         }
         val button = if (blocked) c.pingBad else c.primary
-        Box(Modifier.size(157.dp).drawBehind {
+        val target = when { pending -> 0.9f; connected -> 1.05f; else -> 1f }
+        val scale by animateFloatAsState(target, spring(dampingRatio = .65f), label="power")
+        val progress = remember { Animatable(0f) }
+        LaunchedEffect(pending,connected) {
+            if (pending) while(true) { progress.animateTo(360f, tween(2400,easing=LinearEasing)); progress.snapTo(0f) }
+            else progress.animateTo(if(connected) 45f else 0f, tween(450))
+        }
+        Box(Modifier.size(157.dp).graphicsLayer { scaleX = scale;scaleY = scale }.drawBehind {
+            val rotation = progress.value
+            drawContext.canvas.save()
+            drawContext.canvas.translate(center.x,center.y)
+            drawContext.canvas.rotate(rotation)
+            drawContext.canvas.translate(-center.x,-center.y)
             drawCircle(button.copy(if (connected) .38f else .2f),radius = 60.dp.toPx(),style = Stroke(1.dp.toPx()))
             drawCircle(button.copy(.28f),radius = 71.dp.toPx(),style = Stroke(1.dp.toPx(),
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(),5.dp.toPx()))))
+            drawContext.canvas.restore()
         },contentAlignment = Alignment.Center) {
             Box(Modifier.size(101.dp).clip(CircleShape).background(button).clickable(
                 enabled = status != VpnStatus.DISCONNECTING, onClick = toggle),contentAlignment = Alignment.Center) {
@@ -179,6 +194,7 @@ private fun Connection(status: VpnStatus, selected: Node?, active: Node?, traffi
         Spacer(Modifier.height(4.dp))
         Text(when {
             blocked -> "Ядро остановлено. Отключите VPN, чтобы снять блокировку."
+            connected && active != null && active.key() == backupId -> "Резерв · ${active.name.take(28)}"
             connected && (activeTraffic != traffic || active?.rawUri != selected?.rawUri) -> "Настройки изменились. Переподключитесь"
             connected -> "Туннель активен"
             pending -> "Подождите…"
@@ -186,7 +202,8 @@ private fun Connection(status: VpnStatus, selected: Node?, active: Node?, traffi
             selected == null -> "Добавьте подписку для подключения"
             else -> "Нажмите, чтобы подключиться"
         },fontSize = 13.sp, color = c.secondaryText, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        HorizontalDivider(Modifier.padding(vertical = 13.dp),color = c.border)
+        if (connected) RateChart(speed)
+        else HorizontalDivider(Modifier.padding(vertical = 13.dp),color = c.border)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Rate("↓ Входящий", if (connected) speed?.first else 0L,false)
             Rate("↑ Исходящий", if (connected) speed?.second else 0L,true)
@@ -194,14 +211,14 @@ private fun Connection(status: VpnStatus, selected: Node?, active: Node?, traffi
     }
 }
 
-private fun serverLabel(name: String): Pair<String,String> {
+internal fun serverLabel(name: String): Pair<String,String> {
     val cleaned = name.trim()
     if (cleaned.length >= 4 && cleaned.codePointAt(0) in 0x1F1E6..0x1F1FF && cleaned.codePointAt(2) in 0x1F1E6..0x1F1FF) {
         val flag = listOf(0,2).map { ('A'.code + cleaned.codePointAt(it) - 0x1F1E6).toChar() }.joinToString("")
         return flag to cleaned.drop(4).trim().ifEmpty { flag }
     }
     val code = Regex("^([A-Z]{2})[ |·-]+(.+)").matchEntire(cleaned)
-    return if (code == null) "" to cleaned else code.groupValues[1] to code.groupValues[2]
+    return if (code == null) country(cleaned) to cleaned else code.groupValues[1] to code.groupValues[2]
 }
 
 @Composable
@@ -215,7 +232,7 @@ private fun ServerEntry(node: Node, chosen: Boolean, select: () -> Unit) {
         .clickable(onClick = select).padding(horizontal = 14.dp,vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
         if (code.isEmpty()) Icon(Icons.Outlined.Language,null,Modifier.size(20.dp), tint = c.secondaryText)
-        else Text(code,fontSize = 13.sp,fontWeight = FontWeight.Bold)
+        else Text(flag(code),fontSize = 21.sp,fontWeight = FontWeight.Bold)
         Column(Modifier.weight(1f)) {
             Text(name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,maxLines = 1,overflow = TextOverflow.Ellipsis)
             Text(when {
@@ -234,13 +251,13 @@ private fun ServerEntry(node: Node, chosen: Boolean, select: () -> Unit) {
 
 @Composable
 fun Dashboard(status: VpnStatus, active: Node?, selected: Node?, profiles: List<SubscriptionProfile>, index: Int,
-    pinging: Boolean, busy: Boolean, traffic: Traffic, activeTraffic: Traffic?, navigate: (Page) -> Unit,
+    pinging: Boolean, busy: Boolean, traffic: Traffic, activeTraffic: Traffic?, backupId: String?, navigate: (Page) -> Unit,
     ping: () -> Unit, refresh: () -> Unit, select: (Int) -> Unit, toggle: () -> Unit) {
     val c = LocalThemeColors.current
     val collapsed = remember { mutableStateMapOf<Int,Boolean>() }
     var menu by remember { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize(),contentPadding = PaddingValues(bottom = 16.dp)) {
-        item { Connection(status,selected,active,traffic,activeTraffic,toggle) }
+        item { Connection(status,selected,active,traffic,activeTraffic,backupId,toggle) }
         item {
             Row(Modifier.padding(top = 7.dp),verticalAlignment = Alignment.CenterVertically) {
                 Text("Профили",fontWeight = FontWeight.Bold,fontSize = 17.sp,modifier = Modifier.weight(1f))
@@ -274,7 +291,7 @@ fun Dashboard(status: VpnStatus, active: Node?, selected: Node?, profiles: List<
                     Column(Modifier.weight(1f)) {
                         val source = if (profile.url.startsWith("https://")) android.net.Uri.parse(profile.url).host else null
                         Text(source ?: "Личный профиль ${i+1}",fontWeight = FontWeight.SemiBold,fontSize = 15.sp,maxLines = 1,overflow = TextOverflow.Ellipsis)
-                        Text("Серверов — ${profile.servers.size}",fontSize = 12.sp,lineHeight = 18.sp,color = c.secondaryText)
+                        Text(profile.usage?.label() ?: "Серверов — ${profile.servers.size}",fontSize = 12.sp,lineHeight = 18.sp,color = c.secondaryText)
                     }
                     Icon(if (hidden) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess,"Свернуть или развернуть",Modifier.size(19.dp))
                 }

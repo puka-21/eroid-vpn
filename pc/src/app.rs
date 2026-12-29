@@ -3,14 +3,18 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::thread;
 
 use eframe::egui::{self, Color32, Frame, Layout, Margin, RichText, Stroke, Vec2};
+mod advanced;
 mod desktop;
+mod flags;
 mod home;
+mod recovery;
 mod storage;
 mod subscriptions;
 mod traffic;
 mod transfer;
+mod updates;
 mod widgets;
-use crate::generator::generate_singbox_config;
+
 use crate::parser::{fetch_and_parse_subscription, SubscriptionResult};
 use crate::pinger::test_all_nodes;
 use crate::runner::SingBoxRunner;
@@ -30,6 +34,9 @@ enum ViewScreen {
 }
 
 pub struct VpnApp {
+    recovery: Option<recovery::Recovery>,
+    bench: recovery::Bench,
+    advanced: advanced::Advanced,
     session: home::Session,
     settings: AppSettings,
     desktop: desktop::Desktop,
@@ -104,7 +111,15 @@ impl VpnApp {
         let (log_tx, log_rx) = channel();
         let (_, ping_rx) = channel();
 
+        let mut advanced = advanced::Advanced::default();
+        advanced.locked = settings.options.lock.is_some();
+        if settings.options.compact {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(334., 380.)));
+        }
         let app = Self {
+            advanced,
+            recovery: None,
+            bench: Default::default(),
             desktop: desktop::Desktop::new(ctx, cc, &settings),
             transfer: transfer::TransferUi::default(),
             settings,
@@ -130,7 +145,15 @@ impl VpnApp {
     }
 
     fn colors(&self) -> ThemeColors {
-        get_theme_colors(self.settings.theme)
+        {
+            let mut c = get_theme_colors(self.settings.theme);
+            if self.settings.options.accent != 0 {
+                let [_, r, g, b] = self.settings.options.accent.to_be_bytes();
+                c.accent = Color32::from_rgb(r, g, b);
+                c.accent_dark = c.accent.gamma_multiply(0.35);
+            }
+            c
+        }
     }
 
     fn save_settings(&mut self) {
@@ -171,13 +194,7 @@ impl VpnApp {
     fn current_generated_config(&self) -> Option<serde_json::Value> {
         let idx = self.settings.selected_idx.unwrap_or(0);
         let node = self.settings.nodes.get(idx)?;
-        Some(generate_singbox_config(
-            node,
-            self.settings.mode,
-            self.settings.port,
-            &self.settings.dns,
-            &self.settings.core_config,
-        ))
+        crate::generator::routed(&self.settings, node).ok()
     }
 
     fn check_active_config_syntax(&mut self) {
@@ -195,7 +212,12 @@ impl VpnApp {
     }
 
     fn toggle_connection(&mut self) {
-        if self.runner.is_running() || self.runner.blocked() {
+        if self.bench.busy() {
+            self.error_banner = Some("Завершите тест скорости".into());
+            return;
+        }
+        if self.runner.is_running() || self.runner.blocked() || self.recovery.is_some() {
+            self.recovery = None;
             self.runner.stop();
             self.error_banner = None;
             self.session = Default::default();
@@ -228,13 +250,13 @@ impl VpnApp {
                 self.error_banner=Some("Проверьте DNS, домены исключений и шифрование профиля. Для VLESS нужен TLS или Reality.".into());
                 return;
             }
-            let cfg = generate_singbox_config(
-                node,
-                self.settings.mode,
-                self.settings.port,
-                &self.settings.dns,
-                &self.settings.core_config,
-            );
+            let mut cfg = match crate::generator::routed(&self.settings, node) {
+                Ok(v) => v,
+                Err(e) => {
+                    self.error_banner = Some(e);
+                    return;
+                }
+            };
 
             let node_name = display_name(&node.name);
             let mode = self.settings.mode;
@@ -245,8 +267,17 @@ impl VpnApp {
                 && mode == RunMode::Tun
                 && core.traffic.mode == TrafficMode::All;
             self.error_banner = None;
+            let recovery = match recovery::Recovery::prepare(&self.settings, node, &mut cfg, guard)
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    self.error_banner = Some(e);
+                    return;
+                }
+            };
             match self.runner.start(&cfg, mode, port, guard, tx) {
                 Ok(_) => {
+                    self.recovery = recovery;
                     self.session.begin(mode, node_name);
                     self.traffic.active = Some(self.settings.core_config.traffic.clone());
                 }
@@ -296,6 +327,12 @@ impl VpnApp {
             return;
         }
 
+        self.bench.ui(
+            ui,
+            &self.settings,
+            !running && self.recovery.is_none() && !self.runner.blocked() && !self.subs.busy(),
+            c,
+        );
         if self.settings.subscriptions.len() > 1 {
             let label = self.subs.filter.map_or_else(
                 || "Все подписки".into(),
@@ -525,6 +562,7 @@ impl VpnApp {
                 apply_theme_to_ctx(ui.ctx(), self.settings.theme);
             }
         });
+        self.extras(ui, c);
         if self.desktop.settings(ui, c, &mut self.settings) {
             self.save_settings();
         }
@@ -630,6 +668,10 @@ impl VpnApp {
     }
 
     fn draw(&mut self, ctx: &egui::Context, running: bool) {
+        if self.advanced.locked {
+            self.unlock_screen(ctx);
+            return;
+        }
         let c = self.colors();
         egui::CentralPanel::default()
             .frame(Frame::none().fill(c.bg))
@@ -732,7 +774,20 @@ impl eframe::App for VpnApp {
         ctx.request_repaint_after(std::time::Duration::from_millis(150));
         let was_running = self.runner.is_running();
         self.session.sample(was_running);
-        if self.runner.take_failure() {
+        self.bench.poll();
+        if self.desktop.hidden() || ctx.input(|i| i.viewport().minimized.unwrap_or(false)) {
+            self.lock();
+        }
+        if self
+            .advanced
+            .updates
+            .tick(self.settings.options.updates && !self.advanced.locked)
+        {
+            self.error_banner = Some("Проверенное обновление готово. Откройте настройки.".into());
+        }
+        let failed = self.runner.take_failure();
+        self.maintain(failed);
+        if failed && self.recovery.is_none() {
             self.log_lines
                 .push("Ядро неожиданно завершило работу".into());
 
@@ -744,6 +799,11 @@ impl eframe::App for VpnApp {
             self.desktop.show();
         }
         if self.desktop.poll(was_running, self.runner.blocked()) {
+            if self.advanced.locked {
+                self.desktop.show();
+                self.draw(ctx, was_running);
+                return;
+            }
             self.toggle_connection();
             if !was_running && !self.runner.is_running() {
                 self.desktop.show();

@@ -1,4 +1,5 @@
 mod guard;
+pub mod probe;
 use std::cell::{Cell, RefCell};
 use std::io::Write;
 use std::os::windows::process::CommandExt;
@@ -156,7 +157,11 @@ impl SingBoxRunner {
         guard_enabled: bool,
         log_tx: Sender<String>,
     ) -> Result<(), String> {
-        self.stop();
+        // During recovery retain the previous WFP session until the new filters have committed.
+        self.engine.borrow_mut().take();
+        if !guard_enabled {
+            self.guard.borrow_mut().take();
+        }
         self.unexpected.set(false);
         let dir = crate::embed::extract_core()?;
         let local = std::net::SocketAddr::from(([127, 0, 0, 1], mixed_port));
@@ -206,6 +211,60 @@ mod tests {
     use crate::{generator::generate_singbox_config, types::*};
 
     #[test]
+    fn new_modes_use_only_the_expected_egress() {
+        let one = crate::parser::parse_trojan("trojan://test@127.0.0.1:9?security=tls#NL").unwrap();
+        let other =
+            crate::parser::parse_trojan("trojan://test@127.0.0.1:10?security=tls#DE").unwrap();
+        let mut settings = AppSettings::default();
+        settings.nodes = vec![one.clone(), other.clone()];
+        settings.core_config.enable_adblock = true;
+        settings.core_config.traffic = Traffic {
+            mode: TrafficMode::Apps,
+            apps: vec!["browser.exe".into(), "m.exe".into()],
+            ..Default::default()
+        };
+        settings
+            .core_config
+            .traffic
+            .assigned
+            .insert("m.exe".into(), other.key());
+        let mut cfg = crate::generator::routed(&settings, &one).unwrap();
+        assert_eq!(cfg["dns"]["rules"][0]["action"], "reject");
+        let routes = cfg["route"]["rules"].as_array().unwrap();
+        assert_eq!(routes[routes.len() - 2]["outbound"], "app-0");
+        assert_eq!(cfg["outbounds"][2]["server_port"], 10);
+        let probe = probe::Probe::new().unwrap();
+        probe.attach(&mut cfg, false);
+        assert_eq!(cfg["route"]["rules"][0]["outbound"], "proxy-out");
+        check(&cfg).unwrap();
+        settings.nodes.pop();
+        assert!(crate::generator::routed(&settings, &one).is_err());
+        settings.core_config.traffic.exclude = true;
+        let mut cfg = crate::generator::routed(&settings, &one).unwrap();
+        assert_eq!(cfg["route"]["final"], "proxy-out");
+        assert_eq!(cfg["route"]["rules"][2]["outbound"], "direct");
+        check(&cfg).unwrap();
+        cfg = generate_singbox_config(
+            &one,
+            RunMode::Proxy,
+            2080,
+            "8.8.8.8",
+            &CoreConfig::default(),
+        );
+        probe.attach(&mut cfg, true);
+        assert_eq!(cfg["inbounds"].as_array().unwrap().len(), 1);
+        assert_eq!(cfg["inbounds"][0]["listen"], "127.0.0.1");
+        check(&cfg).unwrap();
+    }
+    #[test]
+    fn quota_saturates_and_ignores_unknown_data() {
+        let q = Quota::parse("total=100; upload=30; download=85; expire=1800000000").unwrap();
+        assert_eq!(q.left, Some(0));
+        assert!(q.label().contains("2027"));
+        assert!(Quota::parse("total=0; expire=0").is_none());
+        assert!(Quota::parse("total=100; upload=bad; download=0").is_none());
+    }
+    #[test]
     fn bundled_core_accepts_all_profiles_over_stdin() {
         let node = Node {
             name: "Loopback".into(),
@@ -222,6 +281,7 @@ mod tests {
                     mode,
                     sites: vec!["example.org".into()],
                     apps: vec!["sample.exe".into()],
+                    ..Default::default()
                 },
                 ..Default::default()
             };

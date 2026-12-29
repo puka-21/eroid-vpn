@@ -41,7 +41,7 @@ private fun launchableApps(context: Context): List<AppItem> {
 }
 
 @Composable
-fun TrafficPanel(traffic: Traffic, active: Traffic?, save: (Traffic) -> Unit) {
+fun TrafficPanel(traffic: Traffic, active: Traffic?, nodes: List<Node>, save: (Traffic) -> Unit) {
     val c = LocalThemeColors.current
     val context = LocalContext.current.applicationContext
     val focus = LocalFocusManager.current
@@ -90,10 +90,15 @@ fun TrafficPanel(traffic: Traffic, active: Traffic?, save: (Traffic) -> Unit) {
         }
         item {
             Panel {
+                if (traffic.mode == TrafficMode.APPS) {
+                    Toggle("Всё через VPN, кроме выбранных",traffic.exclude) { save(traffic.copy(exclude = it)) }
+                    if (!traffic.exclude && android.os.Build.VERSION.SDK_INT < 29)
+                        Text("Выбор сервера для приложения требует Android 10 или новее.", color = c.textMuted)
+                }
                 Text(traffic.summary, fontWeight = FontWeight.Bold, color = c.primary)
                 Text(when (traffic.mode) {
                     TrafficMode.ALL -> "VPN работает для всего устройства с учётом ваших исключений."
-                    TrafficMode.APPS -> "Отметьте приложения для VPN. Остальные подключатся напрямую."
+                    TrafficMode.APPS -> if (traffic.exclude) "Отмеченные приложения подключатся напрямую. Остальные — через VPN." else "Отметьте приложения для VPN. Остальные подключатся напрямую."
                     TrafficMode.SITES -> "VPN для выбранных доменов и их поддоменов. Остальной трафик идёт напрямую. Если браузер скрывает домен, выберите сам браузер в разделе «Приложения»."
                 }, color = c.secondaryText, fontSize = 14.sp, lineHeight = 20.sp)
                 if (traffic.empty) Text("Чтобы подключиться, заполните список.", color = c.pingMedium, fontSize = 13.sp)
@@ -119,7 +124,8 @@ fun TrafficPanel(traffic: Traffic, active: Traffic?, save: (Traffic) -> Unit) {
                 items(apps, key = { it.id }) { app ->
                     val selected = app.id in traffic.apps
                     Surface(onClick = {
-                        save(traffic.copy(apps = if (selected) traffic.apps - app.id else traffic.apps + app.id))
+                        save(traffic.copy(apps = if (selected) traffic.apps - app.id else traffic.apps + app.id,
+                            assigned = if (selected) traffic.assigned - app.id else traffic.assigned))
                     }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp),
                         color = if (selected) c.primary.copy(.09f) else c.surfaceElevated.copy(.85f),
                         border = BorderStroke(1.dp, if (selected) c.primary.copy(.5f) else c.border)) {
@@ -130,6 +136,11 @@ fun TrafficPanel(traffic: Traffic, active: Traffic?, save: (Traffic) -> Unit) {
                                 Text(app.id, color = c.secondaryText, fontSize = 12.sp, lineHeight = 17.sp)
                             }
                             Checkbox(selected, onCheckedChange = null)
+                        }
+                    }
+                    if (selected && !traffic.exclude && android.os.Build.VERSION.SDK_INT >= 29) {
+                        ServerChoice(nodes,traffic.assigned[app.id],"Основной сервер") { key ->
+                            save(traffic.copy(assigned = if(key == null) traffic.assigned - app.id else traffic.assigned + (app.id to key)))
                         }
                     }
                 }

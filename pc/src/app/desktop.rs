@@ -316,6 +316,12 @@ impl Desktop {
         }
         self.state.pending.replace(false)
     }
+    pub fn hidden(&self) -> bool {
+        self.hwnd != 0
+            && unsafe {
+                IsWindowVisible(self.hwnd as HWND) == 0 || IsIconic(self.hwnd as HWND) != 0
+            }
+    }
     pub fn show(&self) {
         restore(self.hwnd as HWND);
     }
