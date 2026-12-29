@@ -1,6 +1,7 @@
 use crate::types::{CoreConfig, Node, NodeType, RunMode, Traffic, TrafficMode};
 use serde_json::{json, Value};
 
+pub const AD_DOMAINS:&str="doubleclick.net googleadservices.com googlesyndication.com googletagservices.com adservice.google.com google-analytics.com analytics.google.com app-measurement.com ads.yahoo.com ads.twitter.com ads.linkedin.com adfox.ru an.yandex.ru mc.yandex.ru mc.yandex.com metrika.yandex.ru ads.adfox.ru adriver.ru ad.mail.ru top.mail.ru pixel.vk.com ads.vk.com top-fwz1.mail.ru criteo.com criteo.net hotjar.com hotjar.io mouseflow.com scorecardresearch.com quantserve.com taboola.com outbrain.com adnxs.com rubiconproject.com pubmatic.com openx.net adsrvr.org smartadserver.com adform.net casalemedia.com adsymptotic.com amazon-adsystem.com unityads.unity3d.com ads.unity.com applovin.com applvn.com ads.mopub.com adcolony.com inmobi.com vungle.com chartboost.com analytics.tiktok.com app.adjust.com api.amplitude.com api.mixpanel.com api.segment.io";
 pub fn valid_dns(value: &str) -> bool {
     value
         .parse::<std::net::Ipv4Addr>()
@@ -95,53 +96,6 @@ fn apply_default_routes(
             "outbound": "direct"
         }),
     ];
-
-    // Keep the offline RU list scoped to the default profile.
-    if core_cfg.enable_geosite_ru {
-        let domains = json!([
-            ".ru",
-            ".su",
-            ".xn--p1ai",
-            "vk.com",
-            "vk.ru",
-            "mail.ru",
-            "yandex.ru",
-            "ya.ru",
-            "yandex.net",
-            "yastatic.net",
-            "yandex.com",
-            "tbank.ru",
-            "tinkoff.ru",
-            "t-static.ru",
-            "cdn-tinkoff.ru",
-            "sberbank.ru",
-            "sber.ru",
-            "vtb.ru",
-            "alfabank.ru",
-            "alfa-bank.ru",
-            "gosuslugi.ru",
-            "nalog.gov.ru",
-            "mos.ru",
-            "avito.ru",
-            "avito.st",
-            "ozon.ru",
-            "ozonusercontent.com",
-            "wildberries.ru",
-            "wb.ru",
-            "wbpay.ru",
-            "wbbasket.ru",
-            "2gis.ru",
-            "2gis.com",
-            "kinopoisk.ru",
-            "rutube.ru",
-            "rzd.ru"
-        ]);
-        config["route"]["rule_set"] = json!([{
-            "type":"inline", "tag":"geosite-ru",
-            "rules":[{"domain_suffix": domains}]
-        }]);
-        route_rules.push(json!({"rule_set":"geosite-ru", "outbound":"direct"}));
-    }
 
     // Custom bypass domains
     let custom_domains: Vec<&str> = core_cfg
@@ -301,7 +255,7 @@ pub fn generate_singbox_config(
         apply_selection(&mut config, &core_cfg.traffic);
     }
     if core_cfg.enable_adblock {
-        let domains:Vec<_>="doubleclick.net googleadservices.com googlesyndication.com googletagservices.com adservice.google.com google-analytics.com analytics.google.com app-measurement.com ads.yahoo.com ads.twitter.com ads.linkedin.com adfox.ru an.yandex.ru mc.yandex.ru mc.yandex.com metrika.yandex.ru ads.adfox.ru adriver.ru ad.mail.ru top.mail.ru pixel.vk.com ads.vk.com top-fwz1.mail.ru criteo.com criteo.net hotjar.com hotjar.io mouseflow.com scorecardresearch.com quantserve.com taboola.com outbrain.com adnxs.com rubiconproject.com pubmatic.com openx.net adsrvr.org smartadserver.com adform.net casalemedia.com adsymptotic.com amazon-adsystem.com unityads.unity3d.com ads.unity.com applovin.com applvn.com ads.mopub.com adcolony.com inmobi.com vungle.com chartboost.com analytics.tiktok.com app.adjust.com api.amplitude.com api.mixpanel.com api.segment.io".split_whitespace().collect();
+        let domains: Vec<_> = AD_DOMAINS.split_whitespace().collect();
         let mut rules = config["dns"]["rules"]
             .take()
             .as_array()
@@ -321,6 +275,7 @@ pub fn routed(s: &crate::types::AppSettings, node: &Node) -> Result<Value, Strin
         return Err("Проверьте сервер, DNS и выбор приложений".into());
     }
     let mut cfg = generate_singbox_config(node, s.mode, s.port, &s.dns, &s.core_config);
+    crate::geo::attach(&mut cfg, &s.core_config)?;
     let t = &s.core_config.traffic;
     if t.mode == TrafficMode::Apps && !t.exclude && !t.assigned.is_empty() {
         let mut grouped = std::collections::BTreeMap::<String, Vec<String>>::new();

@@ -22,17 +22,17 @@ mod tests {
     }
 
     #[test]
-    fn test_config_gen_with_geosite_and_geoip() {
+    fn test_config_without_built_in_geo() {
         let uri = "vless://96238b69-8254-47b8-bc23-c90ad7a17726@198.51.100.1:443?type=tcp&security=reality&pbk=x09l6bZ2h3eWd5jklmnopqrs_tuv-wxyz0123456789#TestNode";
         let node = parse_vless(uri).unwrap();
         let core_cfg = CoreConfig {
-            enable_geosite_ru: true,
+            custom_rules: vec![],
             ..Default::default()
         };
         let cfg = generate_singbox_config(&node, RunMode::Tun, 2080, "8.8.8.8", &core_cfg);
         assert!(cfg.get("inbounds").is_some());
         assert_eq!(cfg["inbounds"][1]["type"], "tun");
-        assert!(cfg["route"].get("rule_set").is_some());
+        assert!(cfg["route"].get("rule_set").is_none());
     }
 
     #[test]

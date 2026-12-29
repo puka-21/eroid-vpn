@@ -12,8 +12,9 @@ fun validHwid(value: String): Boolean = value.length <= 128 && value.all {
 }
 
 fun subscriptionLink(value: String): Boolean = runCatching {
-    val uri = URI(value)
-    value.length <= 16384 && !value.any(Char::isWhitespace) &&
+    val target = if (value.startsWith("https:")) value else value.substringBefore('#')
+    val uri = URI(target)
+    value.length <= 16384 && !value.any(Char::isISOControl) && !target.any(Char::isWhitespace) &&
         uri.scheme in listOf("https", "vless", "trojan", "wireguard") && !uri.host.isNullOrBlank() &&
         (uri.scheme != "https" || uri.rawUserInfo == null)
 }.getOrDefault(false)
@@ -41,7 +42,7 @@ data class SettingsTransfer(
             assigned = if(local) emptyMap() else old.traffic.assigned
         )
         val core = old.copy(
-            traffic = traffic, enableGeoSiteRu = geoSite, enableGeoIpRu = geoIp, enableAdBlock = adBlock,
+            traffic = traffic, enableAdBlock = adBlock,
             customBypassDomains = bypass, dnsRemote = dns, utlsFingerprint = fingerprint,
             mtu = options?.mtu ?: old.mtu, stack = options?.stack ?: old.stack,
             blockQuic = options?.blockQuic ?: old.blockQuic, dnsDirect = options?.dnsDirect ?: old.dnsDirect
@@ -58,8 +59,8 @@ data class SettingsTransfer(
         fun export(settings: AppSettings, includeLinks: Boolean): String {
             val c = settings.core
             val transfer = SettingsTransfer(FORMAT, "android", settings.theme.name,
-                c.traffic.mode.name, c.traffic.sites, c.traffic.apps, c.enableGeoSiteRu,
-                c.enableGeoIpRu, c.enableAdBlock, c.customBypassDomains, c.dnsRemote, c.utlsFingerprint,
+                c.traffic.mode.name, c.traffic.sites, c.traffic.apps, false,
+                false, c.enableAdBlock, c.customBypassDomains, c.dnsRemote, c.utlsFingerprint,
                 if (includeLinks) settings.subscriptions.map { it.url }.filter(::subscriptionLink).distinct() else emptyList(),
                 AndroidOptions(c.mtu, c.stack, c.blockQuic, c.dnsDirect), exclude = c.traffic.exclude)
             return transferGson.toJson(transfer).also { parse(it) }

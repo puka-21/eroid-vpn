@@ -5,6 +5,7 @@ use std::thread;
 use eframe::egui::{self, Color32, Frame, Layout, Margin, RichText, Stroke, Vec2};
 mod advanced;
 mod desktop;
+mod features;
 mod flags;
 mod home;
 mod recovery;
@@ -34,6 +35,7 @@ enum ViewScreen {
 }
 
 pub struct VpnApp {
+    features: features::Features,
     recovery: Option<recovery::Recovery>,
     bench: recovery::Bench,
     advanced: advanced::Advanced,
@@ -117,6 +119,7 @@ impl VpnApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(334., 380.)));
         }
         let app = Self {
+            features: Default::default(),
             advanced,
             recovery: None,
             bench: Default::default(),
@@ -212,6 +215,9 @@ impl VpnApp {
     }
 
     fn toggle_connection(&mut self) {
+        if self.features.auto.take().is_some() {
+            return;
+        }
         if self.bench.busy() {
             self.error_banner = Some("Завершите тест скорости".into());
             return;
@@ -230,6 +236,10 @@ impl VpnApp {
             }
             if self.settings.nodes.is_empty() {
                 self.current_screen = ViewScreen::Subscription;
+                return;
+            }
+            if self.settings.options.auto_best && !self.features.skip_once {
+                self.pick_best();
                 return;
             }
             let idx = self.settings.selected_idx.unwrap_or(0);
@@ -274,6 +284,19 @@ impl VpnApp {
                     self.error_banner = Some(e);
                     return;
                 }
+            };
+            self.features.probe = match &recovery {
+                Some(r) => Some(r.probe.clone()),
+                None => match crate::runner::probe::Probe::new() {
+                    Ok(p) => {
+                        p.attach(&mut cfg, false);
+                        Some(p)
+                    }
+                    Err(e) => {
+                        self.error_banner = Some(e);
+                        return;
+                    }
+                },
             };
             match self.runner.start(&cfg, mode, port, guard, tx) {
                 Ok(_) => {
@@ -327,6 +350,37 @@ impl VpnApp {
             return;
         }
 
+        ui.horizontal_wrapped(|ui| {
+            let mut changed = ui
+                .checkbox(
+                    &mut self.settings.options.auto_best,
+                    "Лучший пинг при подключении",
+                )
+                .on_hover_text("TCP по всем подпискам. Для WireGuard используйте ручной выбор.")
+                .changed();
+            if changed {
+                self.features.auto = None;
+            }
+            ui.checkbox(&mut self.features.starred, "Избранное");
+            let labels = [
+                "Порядок подписки",
+                "По имени",
+                "По пингу",
+                "Избранные сверху",
+                "По скорости",
+            ];
+            let sort = &mut self.settings.options.sort;
+            egui::ComboBox::from_id_source("order")
+                .selected_text(*labels.get(*sort as usize).unwrap_or(&labels[0]))
+                .show_ui(ui, |ui| {
+                    for (i, label) in labels.iter().enumerate() {
+                        changed |= ui.selectable_value(sort, i as u8, *label).changed();
+                    }
+                });
+            if changed {
+                self.save_settings();
+            }
+        });
         self.bench.ui(
             ui,
             &self.settings,
@@ -367,8 +421,11 @@ impl VpnApp {
         let range = self.subs.filter.map_or(0..self.settings.nodes.len(), |i| {
             self.settings.source_range(i)
         });
-        let visible: Vec<_> = range
+        let mut visible: Vec<_> = range
             .map(|i| (i, &self.settings.nodes[i]))
+            .filter(|(_, n)| {
+                !self.features.starred || self.settings.options.favorites.contains(&n.key())
+            })
             .filter(|(_, n)| {
                 filter.is_empty()
                     || [&n.name, &n.protocol, &n.address]
@@ -377,6 +434,24 @@ impl VpnApp {
             })
             .collect();
 
+        match self.settings.options.sort {
+            1 => visible.sort_by_cached_key(|(_, n)| n.name.to_lowercase()),
+            2 => visible.sort_by_key(|(_, n)| n.ping.unwrap_or(i64::MAX)),
+            3 => visible
+                .sort_by_cached_key(|(_, n)| !self.settings.options.favorites.contains(&n.key())),
+            4 => visible.sort_by_cached_key(|(_, n)| {
+                std::cmp::Reverse(
+                    self.bench
+                        .scores
+                        .get(&n.key())
+                        .and_then(|v| v.as_ref().ok())
+                        .map(|v| (*v * 1000.) as u64)
+                        .unwrap_or(0),
+                )
+            }),
+            _ => {}
+        }
+        let mut favorite = None;
         let mut selection = None;
         if visible.is_empty() {
             ui.label("По вашему запросу ничего не найдено.");
@@ -390,20 +465,49 @@ impl VpnApp {
                             && self.subs.filter.is_none())
                         .then(|| self.settings.source_index(i))
                         .flatten();
-                        let resp = server(
-                            ui,
-                            c,
-                            node,
-                            self.settings.selected_idx.unwrap_or(0) == i,
-                            source,
-                        );
-                        if resp.clicked() {
-                            selection = Some(i);
-                        }
+                        ui.horizontal(|ui| {
+                            let key = node.key();
+                            let star = self.settings.options.favorites.contains(&key);
+                            if ui
+                                .add_sized(
+                                    [33., SERVER_HEIGHT],
+                                    egui::Button::new(
+                                        RichText::new(if star { "★" } else { "☆" })
+                                            .size(18.)
+                                            .color(if star { c.accent } else { c.text_secondary }),
+                                    ),
+                                )
+                                .on_hover_text("Избранное")
+                                .clicked()
+                            {
+                                favorite = Some(key);
+                            }
+                            let resp = server(
+                                ui,
+                                c,
+                                node,
+                                self.settings.selected_idx.unwrap_or(0) == i,
+                                source,
+                            );
+                            if resp.clicked() {
+                                selection = Some(i);
+                            }
+                        });
                     }
                 });
         }
+        if let Some(key) = favorite {
+            let fav = &mut self.settings.options.favorites;
+            if fav.contains(&key) {
+                fav.retain(|v| *v != key)
+            } else {
+                fav.push(key)
+            }
+            self.save_settings();
+        }
         if let Some(idx) = selection {
+            self.features.auto = None;
+            self.settings.options.auto_best = false;
             self.settings.selected_idx = Some(idx);
             self.save_settings();
             self.current_screen = ViewScreen::Main;
@@ -436,12 +540,7 @@ impl VpnApp {
                 ui.label("Исключения действуют только в режиме «Весь трафик».");
                 return;
             }
-            changed |= ui
-                .checkbox(
-                    &mut core.enable_geosite_ru,
-                    "Открывать сайты РФ напрямую (GeoSite RU)",
-                )
-                .changed();
+            ui.label("Пользовательские правила редактируются в разделе «Трафик».");
             ui.label(RichText::new("Домены без VPN через запятую").color(c.text_secondary));
             changed |= ui
                 .add(
@@ -562,6 +661,7 @@ impl VpnApp {
                 apply_theme_to_ctx(ui.ctx(), self.settings.theme);
             }
         });
+        self.extra_settings(ui, c);
         self.extras(ui, c);
         if self.desktop.settings(ui, c, &mut self.settings) {
             self.save_settings();
@@ -694,8 +794,19 @@ impl VpnApp {
                         self.header(ui, &c);
                     });
                 let page = self.current_screen;
+                let f = &mut self.features;
+                if !f.page.is_some_and(|(p, _)| p == page) {
+                    f.page = Some((page, std::time::Instant::now()));
+                }
+                let t = (f.page.unwrap().1.elapsed().as_secs_f32() / 0.18).min(1.);
+                let ease = 1. - (1. - t).powi(3);
+                area.min.y += 6. * (1. - ease);
                 let mut body = ui.child_ui(area, Layout::top_down(egui::Align::Min), None);
                 body.set_clip_rect(area);
+                if t < 1. {
+                    body.set_opacity(0.35 + 0.65 * ease);
+                    ctx.request_repaint();
+                }
                 egui::ScrollArea::vertical()
                     .id_source(page)
                     .auto_shrink([false, false])
@@ -774,6 +885,7 @@ impl eframe::App for VpnApp {
         ctx.request_repaint_after(std::time::Duration::from_millis(150));
         let was_running = self.runner.is_running();
         self.session.sample(was_running);
+        self.tick_features(was_running);
         self.bench.poll();
         if self.desktop.hidden() || ctx.input(|i| i.viewport().minimized.unwrap_or(false)) {
             self.lock();
@@ -814,6 +926,9 @@ impl eframe::App for VpnApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.runner.stop();
+        if self.features.dirty.is_some() {
+            self.save_settings();
+        }
     }
 }
 

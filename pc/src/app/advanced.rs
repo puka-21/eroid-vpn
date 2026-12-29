@@ -305,7 +305,7 @@ impl VpnApp {
         });
         panel(c, 16.).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(title("Обновления · 1.5.0", 16.));
+            ui.label(title("Обновления · 1.6.0", 16.));
             save |= ui
                 .checkbox(
                     &mut self.settings.options.updates,

@@ -23,6 +23,12 @@ import io.nekohasekai.libbox.*
 import androidx.core.content.IntentCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
+import com.eroid.vpn.core.PingTester
+import com.eroid.vpn.core.usageGranted
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import com.eroid.vpn.core.PreferencesManager
 import com.eroid.vpn.core.Probe
@@ -49,6 +55,17 @@ class EroidVpnService : VpnService(), PlatformInterface {
         val measuring = _measuring.asStateFlow()
         private val _results = MutableStateFlow<Map<String,Double>>(emptyMap())
         val results = _results.asStateFlow()
+        const val ACTION_WATCH = "com.eroid.vpn.WATCH"
+        private val _waiting = MutableStateFlow(false)
+        val waiting = _waiting.asStateFlow()
+        @Volatile private var locationProbe: Probe? = null
+        fun ip(connected: Boolean): String? {
+            if (connected) {
+                val p = locationProbe ?: return null
+                return if (_status.value==VpnStatus.CONNECTED) Probe.location(p) else null
+            }
+            return if (_status.value in listOf(VpnStatus.DISCONNECTED,VpnStatus.ERROR) && !_waiting.value) Probe.location(null) else null
+        }
         const val ACTION_START = "com.eroid.vpn.START"
         const val ACTION_STOP = "com.eroid.vpn.STOP"
         const val EXTRA_NODE = "extra_node"
@@ -93,24 +110,48 @@ class EroidVpnService : VpnService(), PlatformInterface {
             if (startJob == null) benchmark(intent.getIntExtra("index",-2))
             return START_NOT_STICKY
         }
-        if (intent?.action != ACTION_START) {
+        if (intent == null || intent.action !in listOf(ACTION_START,ACTION_WATCH)) {
             stopVpn()
             return START_NOT_STICKY
         }
         if (startJob != null) return START_NOT_STICKY
         val node = IntentCompat.getSerializableExtra(intent, EXTRA_NODE, Node::class.java)
         val core = IntentCompat.getSerializableExtra(intent, EXTRA_CORE, CoreConfig::class.java)
-        if (node == null) stopVpn(failed = true) else startVpn(node, core ?: CoreConfig())
+        if (node == null) stopVpn(failed = true) else startVpn(node, core ?: CoreConfig(), intent.action == ACTION_WATCH)
         return START_NOT_STICKY
     }
 
-    private fun startVpn(node: Node, core: CoreConfig) {
+    private suspend fun waitForLaunch() {
+        val manager = getSystemService(UsageStatsManager::class.java)
+        var since = System.currentTimeMillis()
+        while (!stopping) {
+            delay(1100L)
+            check(usageGranted(this))
+            val until = System.currentTimeMillis()
+            val found = withContext(Dispatchers.IO) {
+                val events = manager.queryEvents(since,until) ?: return@withContext false
+                val item = UsageEvents.Event()
+                while (events.hasNextEvent()) {
+                    events.getNextEvent(item)
+                    @Suppress("DEPRECATION")
+                    if (item.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND && item.packageName in monitored) return@withContext true
+                }
+                false
+            }
+            if (found) return
+            since = until
+        }
+    }
+
+    private var monitored = emptySet<String>()
+    private fun startVpn(node: Node, core: CoreConfig, watch: Boolean) {
+        _waiting.value = watch
         _status.value = VpnStatus.CONNECTING
         _currentNode.value = node
         _activeTraffic.value = core.traffic
         try {
             (application as EroidApplication).createNotificationChannel()
-            val notification = createNotification("Подключение…")
+            val notification = createNotification(if (watch) "Ожидание запуска приложения · VPN выключен" else "Подключение…")
             if (Build.VERSION.SDK_INT >= 34) {
                 startForeground(NOTIFICATION_ID, notification,
                     android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -125,7 +166,35 @@ class EroidVpnService : VpnService(), PlatformInterface {
 
         startJob = scope.launch {
             try {
-                maintain(node,core)
+                val prefs = PreferencesManager(applicationContext)
+                if (watch) {
+                    monitored = withContext(Dispatchers.IO) { prefs.loadSettings().triggers.toSet() }
+                    check(monitored.isNotEmpty())
+                    waitForLaunch()
+                    monitored = emptySet()
+                    _waiting.value=false
+                    getSystemService(android.app.NotificationManager::class.java).notify(NOTIFICATION_ID,createNotification("Подключение…"))
+                }
+                val settings = withContext(Dispatchers.IO) { prefs.loadSettings() }
+                val nodes = settings.subscriptions.flatMap { it.servers }
+                val selected = if (watch) requireNotNull(nodes.getOrNull(settings.selectedNodeIndex)) else node
+                val chosen = if (settings.autoBest) {
+                    log("Выбор по задержке TCP…")
+                    val tester = PingTester()
+                    val candidates = nodes.filter { it.type != com.eroid.vpn.model.NodeType.WIREGUARD }
+                    val results = candidates.chunked(12).flatMap { batch ->
+                        batch.map { server -> async { tester.testPing(server.copy())?.let { it to server } } }.awaitAll().filterNotNull()
+                    }
+                    results.minByOrNull { it.first }?.second ?: run {
+                        log("Нет ответа по TCP. Для WireGuard используйте ручной выбор.")
+                        stopVpn(failed=true)
+                        return@launch
+                    }
+                } else selected
+                val config = if (watch) settings.core else core
+                check(!config.traffic.empty)
+                _activeTraffic.value = config.traffic
+                maintain(chosen,config)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: LinkageError) {
@@ -144,13 +213,14 @@ class EroidVpnService : VpnService(), PlatformInterface {
 
     private suspend fun maintain(node: Node, core: CoreConfig) {
         val profiles = withContext(Dispatchers.IO) {
-            (application as EroidApplication).extractRuleSets()
+            // Only user-selected datasets are loaded by ConfigGenerator.
             PreferencesManager(applicationContext).loadSettings().subscriptions.flatMap { it.servers }
         }
         val fallback = core.fallback?.let { id -> profiles.firstOrNull { it.key() == id && id != node.key() } }
         if (core.fallback != null && fallback == null) log("Резервный сервер недоступен или совпадает с основным")
         val monitor = core.reconnect || fallback != null
-        val probe = if (monitor) Probe() else null
+        val probe = Probe()
+        locationProbe=probe
         activeProbe=probe
         var current = node
         var failures = 0
@@ -159,7 +229,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
             val started = withContext(Dispatchers.IO) {
                 val json = ConfigGenerator().generateJson(current, core, java.io.File(filesDir,"rules"), profiles)
                 ensureActive()
-                runner.start(probe?.attach(json,false) ?: json,this@EroidVpnService, { rates ->
+                runner.start(probe.attach(json,false),this@EroidVpnService, rates = { rates ->
                     if (!stopping && token == generation) _speed.value = rates
                 }) {
                     scope.launch { if (token == generation) engineStopped() }
@@ -174,7 +244,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
                 val label = if (current == node) "VPN включён" else "VPN · резервный сервер"
                 getSystemService(android.app.NotificationManager::class.java).notify(NOTIFICATION_ID,createNotification(label))
             } else engineStopped()
-            if (probe == null) return
+            if (!monitor) return
             var physical = findPhysicalNetwork()
             var next = 0L
             var misses = 0
@@ -234,7 +304,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
                             activeProbe=test
                             ensureActive()
                             val cfg = ConfigGenerator().generateJson(n, CoreConfig(dnsRemote=saved.core.dnsRemote))
-                            if (runner.start(test.attach(cfg,true),this@EroidVpnService,{},{})) test.measure(true) else null
+                            if (runner.start(test.attach(cfg,true),this@EroidVpnService,false,{},{})) test.measure(true) else null
                         } catch (e:CancellationException) { throw e }
                         catch (_:Exception) { null } finally { runner.stop() }
                         _results.value = _results.value + (n.key() to (value ?: -1.0))
@@ -262,6 +332,8 @@ class EroidVpnService : VpnService(), PlatformInterface {
     private fun stopVpn(failed: Boolean = false) {
         if (stopping) return
         stopping = true
+        locationProbe=null
+        _waiting.value=false
         activeProbe?.cancel()
         activeProbe=null
         connectedAt = 0L

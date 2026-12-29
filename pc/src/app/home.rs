@@ -7,7 +7,8 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
 
 #[derive(Default)]
 pub(super) struct Session {
-    start: Option<Instant>,
+    pub(super) pending: [u64; 2],
+    pub(super) start: Option<Instant>,
     mode: Option<RunMode>,
     name: String,
     sampled: Option<Instant>,
@@ -55,6 +56,7 @@ impl Session {
         let totals = counters();
         self.rates = match (self.sampled, self.totals, totals) {
             (Some(t), Some((a, b)), Some((x, y))) if x >= a && y >= b => {
+                self.pending = [x - a, y - b];
                 let elapsed = (now - t).as_secs_f64();
                 Some((
                     ((x - a) as f64 / elapsed) as u64,
@@ -217,7 +219,9 @@ impl VpnApp {
         p.rect_filled(r, 22., c.surface);
         let recovering = self.recovery.as_ref().is_some_and(|v| v.recovering());
         let backup = self.recovery.as_ref().is_some_and(|v| v.backup());
-        let status = if recovering {
+        let status = if self.features.auto.is_some() {
+            "ВЫБОР СЕРВЕРА"
+        } else if recovering {
             "ПЕРЕПОДКЛЮЧЕНИЕ"
         } else if blocked {
             "ТРАФИК ЗАБЛОКИРОВАН"
@@ -407,6 +411,7 @@ impl VpnApp {
         if resp.clicked() {
             self.toggle_connection();
         }
+        self.ip_panel(ui, running);
         if compact {
             return;
         }
@@ -547,6 +552,8 @@ impl VpnApp {
             start += sub.node_count;
         }
         if let Some(index) = picked {
+            self.features.auto = None;
+            self.settings.options.auto_best = false;
             self.settings.selected_idx = Some(index);
             self.save_settings();
         }

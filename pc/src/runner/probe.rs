@@ -167,3 +167,28 @@ mod tests {
         assert!(mbps.is_finite() && mbps > 0.);
     }
 }
+
+pub fn location(probe: Option<Probe>) -> Option<String> {
+    let mut builder = ureq::AgentBuilder::new()
+        .https_only(true)
+        .redirects(0)
+        .timeout(Duration::from_secs(10));
+    if let Some(p) = probe {
+        builder = builder.proxy(
+            ureq::Proxy::new(format!("http://eroid:{}@127.0.0.1:{}", p.password, p.port)).ok()?,
+        );
+    }
+    let resp = builder.build().get("https://ipinfo.io/json").call().ok()?;
+    let value: Value = serde_json::from_reader(resp.into_reader().take(16384)).ok()?;
+    let ip = value["ip"].as_str()?.parse::<std::net::IpAddr>().ok()?;
+    let place = ["city", "country"]
+        .into_iter()
+        .filter_map(|k| {
+            value[k]
+                .as_str()
+                .filter(|s| s.len() <= 100 && !s.chars().any(char::is_control))
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!("{ip}  {place}"))
+}

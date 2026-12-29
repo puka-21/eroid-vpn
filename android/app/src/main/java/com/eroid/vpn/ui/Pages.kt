@@ -127,15 +127,19 @@ fun Subscriptions(profiles: List<SubscriptionProfile>, errors: Map<String,String
 
 @Composable
 fun ServerList(profiles: List<SubscriptionProfile>, current: Int, filter: String?, busy: Boolean, pinging: Boolean,
-    onFilter: (String?) -> Unit, refresh: () -> Unit, ping: () -> Unit, add: () -> Unit, select: (Int) -> Unit) {
+               settings: AppSettings, save:(AppSettings)->Unit, onFilter: (String?) -> Unit, refresh: () -> Unit,
+               ping: () -> Unit, add: () -> Unit, select: (Int) -> Unit) {
     val c = LocalThemeColors.current
     var search by rememberSaveable { mutableStateOf("") }
-    val visible = remember(profiles, filter, search) {
+    val scores by com.eroid.vpn.service.EroidVpnService.results.collectAsState()
+    val favorites=remember(settings.favorites){ settings.favorites.toSet() }
+    var stars by rememberSaveable { mutableStateOf(false) }
+    val visible = remember(profiles, filter, search, favorites, stars, settings.sorting, scores) {
         var index = 0
-        buildList {
+        val rows=buildList {
             profiles.forEachIndexed { source, profile ->
                 profile.servers.forEach { node ->
-                    if ((filter == null || filter == profile.url) &&
+                    if ((!stars || node.key() in favorites) && (filter == null || filter == profile.url) &&
                         listOf(node.name,node.protocol,node.address).any { it.contains(search.trim(),true) }) {
                         add(Triple(index,source,node))
                     }
@@ -143,45 +147,63 @@ fun ServerList(profiles: List<SubscriptionProfile>, current: Int, filter: String
                 }
             }
         }
+        when(settings.sorting) {
+            1 -> rows.sortedBy { it.third.name.lowercase() }
+            2 -> rows.sortedBy { it.third.pingMs ?: Long.MAX_VALUE }
+            3 -> rows.sortedByDescending { it.third.key() in favorites }
+            4 -> rows.sortedByDescending { scores[it.third.key()] ?: -1.0 }
+            else -> rows
+        }
     }
-    Column(Modifier.fillMaxSize().padding(top = 14.dp),verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Heading("Серверы · ${visible.size}")
-        if (profiles.any { it.servers.isNotEmpty() }) SpeedControls(current,profiles.sumOf { it.servers.size },busy)
-        if (profiles.none { it.servers.isNotEmpty() }) {
-            LinkRow(Icons.Outlined.Link,"Подписки","Добавить или обновить серверы",add)
-        } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Action(if (pinging) "Замер…" else "Замерить пинг",!busy,click = ping)
-                Action("Обновить все",!busy,click = refresh)
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(vertical=14.dp),verticalArrangement=Arrangement.spacedBy(9.dp)) {
+        item { Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Heading("Серверы · ${visible.size}")
+            if (profiles.none { it.servers.isNotEmpty() }) {
+                LinkRow(Icons.Outlined.Link,"Подписки","Добавить или обновить серверы",add)
+            } else {
+                SpeedControls(current,profiles.sumOf { it.servers.size },busy)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Action(if (pinging) "Замер…" else "Замерить пинг",!busy,click = ping)
+                    Action("Обновить все",!busy,click = refresh)
+                }
+                Toggle("Лучший пинг при подключении",settings.autoBest) { save(settings.copy(autoBest=it)) }
+                if(settings.autoBest) Text("Задержка TCP по всем подпискам. Для WireGuard выберите сервер вручную.",fontSize=13.sp,color=c.textMuted)
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    val choices=listOf("Порядок подписки","По имени","По пингу","Избранные сверху","По скорости")
+                    Box(Modifier.weight(1f)){ Choice(choices.getOrElse(settings.sorting){choices.first()},choices){save(settings.copy(sorting=it))} }
+                    Action(if(stars)"Все" else "★ Избранное") {stars=!stars}
+                }
+                if(profiles.size>1) {
+                    val labels = listOf("Все подписки") + profiles.mapIndexed { i, p -> p.label(i) }
+                    Choice(labels[profiles.indexOfFirst {it.url==filter}+1],labels) { onFilter(profiles.getOrNull(it-1)?.url) }
+                }
+                OutlinedTextField(search,{ search = it },Modifier.fillMaxWidth(),singleLine = true,
+                    placeholder = { Text("Поиск по названию или протоколу",fontSize = 14.sp) },
+                    leadingIcon = { Icon(Icons.Outlined.Search,null) }, shape = RoundedCornerShape(10.dp))
+                if (visible.isEmpty()) Text("Ничего не найдено",color = c.textMuted)
             }
-            if (profiles.size > 1) {
-                val labels = listOf("Все подписки") + profiles.mapIndexed { i, p -> p.label(i) }
-                Choice(labels[profiles.indexOfFirst {it.url==filter}+1],labels) { onFilter(profiles.getOrNull(it-1)?.url) }
-            }
-            OutlinedTextField(search,{ search = it },Modifier.fillMaxWidth(),singleLine = true,
-                placeholder = { Text("Поиск по названию или протоколу",fontSize = 14.sp) },
-                leadingIcon = { Icon(Icons.Outlined.Search,null) }, shape = RoundedCornerShape(10.dp))
-            if (visible.isEmpty()) Text("Ничего не найдено",color = c.textMuted)
-            LazyColumn(Modifier.weight(1f),contentPadding = PaddingValues(vertical = 6.dp),verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                items(visible,key = { it.first }) { (i, source, node) ->
-                    val chosen = current == i
-                    Surface(onClick = { select(i) },modifier = Modifier.fillMaxWidth(),shape = RoundedCornerShape(10.dp),
-                        color = if (chosen) c.primary.copy(.1f) else c.surfaceElevated.copy(.83f),
-                        border = BorderStroke(1.dp,if (chosen) c.primary.copy(.45f) else c.border)) {
-                        Row(Modifier.padding(14.dp),verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Column(Modifier.weight(1f)) {
-                                val (code,label) = serverLabel(node.name)
-                            Text((if (code.isEmpty()) "" else flag(code)+"  ")+label,fontSize = 15.sp,fontWeight = FontWeight.Bold,maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,color = if (chosen) c.primary else c.primaryText)
-                                Text(node.protocol + if (profiles.size>1) "  ·  Подписка ${source+1}" else "",
-                                    color = c.secondaryText,fontSize = 13.sp)
-                            }
-                            val scores by com.eroid.vpn.service.EroidVpnService.results.collectAsState()
-                        val ms = node.pingMs
-                            Column(horizontalAlignment=Alignment.End) {
-                        scores[remember(node) { node.key() }]?.let { Text(if (it<0) "Сбой" else "%.1f Мбит/с".format(it),fontSize=12.sp,color=if(it<0)c.pingBad else c.primary) }
-                        Text(ms?.let { "$it мс" } ?: "—",color = when { ms == null -> c.textMuted; ms < 120 -> c.pingGood; else -> c.pingMedium }) }
-                        }
+        } }
+        items(visible,key = { it.first }) { (i, source, node) ->
+            val chosen = current == i
+            Surface(onClick = { select(i) },modifier = Modifier.fillMaxWidth(),shape = RoundedCornerShape(10.dp),
+                color = if (chosen) c.primary.copy(.1f) else c.surfaceElevated.copy(.83f),
+                border = BorderStroke(1.dp,if (chosen) c.primary.copy(.45f) else c.border)) {
+                Row(Modifier.padding(10.dp),verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        val (code,label) = serverLabel(node.name)
+                        Text((if (code.isEmpty()) "" else flag(code)+"  ")+label,fontSize = 15.sp,fontWeight = FontWeight.Bold,maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,color = if (chosen) c.primary else c.primaryText)
+                        Text(node.protocol + if (profiles.size>1) "  ·  Подписка ${source+1}" else "",color = c.secondaryText,fontSize = 13.sp)
+                    }
+                    val key=remember(node){node.key()}
+                    val favorite=key in favorites
+                    val ms = node.pingMs
+                    Column(horizontalAlignment=Alignment.End) {
+                        scores[key]?.let { Text(if (it<0) "Сбой" else "%.1f Мбит/с".format(it),fontSize=12.sp,color=if(it<0)c.pingBad else c.primary) }
+                        Text(ms?.let { "$it мс" } ?: "—",color = when { ms == null -> c.textMuted; ms < 120 -> c.pingGood; else -> c.pingMedium })
+                    }
+                    IconButton({save(settings.copy(favorites=if(favorite)settings.favorites-key else settings.favorites+key))},Modifier.size(42.dp)) {
+                        Icon(if(favorite) Icons.Outlined.Star else Icons.Outlined.StarBorder, "Избранное",tint=if(favorite)c.primary else c.textMuted)
                     }
                 }
             }
@@ -207,6 +229,7 @@ fun SettingsPanel(settings: AppSettings, save: (AppSettings) -> Unit, navigate: 
             Text("Тема оформления",fontWeight = FontWeight.Bold)
             Choice(settings.theme.displayName,AppTheme.entries.map { it.displayName }) { save(settings.copy(theme = AppTheme.entries[it])) }
         }
+        SmartSettings(settings,save,busy)
         AdvancedSettings(settings,save)
         Convenience(settings, busy, restore)
         Panel {
@@ -237,8 +260,7 @@ fun Protection(core: CoreConfig, save: (CoreConfig) -> Unit) {
             if (core.traffic.mode != TrafficMode.ALL) {
                 Text("Исключения действуют только в режиме «Весь трафик».", color = LocalThemeColors.current.secondaryText)
             } else {
-                Toggle("Сайты РФ напрямую (GeoSite RU)",core.enableGeoSiteRu) {save(core.copy(enableGeoSiteRu = it))}
-                Toggle("IP-адреса РФ напрямую (GeoIP RU)",core.enableGeoIpRu) {save(core.copy(enableGeoIpRu = it))}
+                Text("Редактор правил GeoSite и GeoIP находится на вкладке «Трафик».")
                 Text("Домены без VPN через запятую", fontSize = 14.sp)
                 var bypass by remember { mutableStateOf(core.customBypassDomains.joinToString(", ")) }
                 OutlinedTextField(bypass, { bypass = it }, Modifier.fillMaxWidth())

@@ -38,6 +38,28 @@ class Probe {
     }
     @Volatile private var cancelled=false
     @Volatile private var active:okhttp3.Call?=null
+    companion object {
+        fun location(probe: Probe?): String? = runCatching {
+            val builder=OkHttpClient.Builder().callTimeout(10,TimeUnit.SECONDS).followRedirects(false)
+            if(probe != null) {
+                builder.proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1",probe.port)))
+                    .proxyAuthenticator { _, response ->
+                        if(response.request.header("Proxy-Authorization") != null) null else response.request.newBuilder()
+                            .header("Proxy-Authorization",Credentials.basic("eroid",probe.secret)).build()
+                    }
+            } else builder.proxy(Proxy.NO_PROXY)
+            builder.build().newCall(Request.Builder().url("https://ipinfo.io/json").build()).execute().use { res ->
+                val source=requireNotNull(res.body).source()
+                require(res.isSuccessful && !source.request(16385L))
+                val obj=JsonParser.parseString(source.readUtf8()).asJsonObject
+                val ip=obj["ip"].asString
+                require(ip.matches(Regex("[a-fA-F0-9:.]{3,45}")))
+                listOfNotNull(ip,obj["city"]?.asString,obj["country"]?.asString)
+                    .filter{it.length<=100 && it.none(Char::isISOControl)}.joinToString(" · ")
+            }
+        }.getOrNull()
+    }
+
     fun cancel(){cancelled=true;active?.cancel()}
     fun measure(download:Boolean):Double? {
         return try { request(download,false) ?: if(cancelled) null else request(download,true) }

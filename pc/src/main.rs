@@ -3,6 +3,7 @@
 mod app;
 mod embed;
 mod generator;
+mod geo;
 mod parser;
 mod pinger;
 mod runner;

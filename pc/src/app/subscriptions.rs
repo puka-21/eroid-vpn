@@ -64,7 +64,7 @@ impl AppSettings {
         let start = self.subscriptions.len();
         let input = input.trim();
         // Keep pasted JSON and Clash profiles intact.
-        let entries = if input.starts_with('[')
+        let entries = if input.starts_with(['[', '{'])
             || input
                 .lines()
                 .any(|s| s.trim_start().starts_with("proxies:"))

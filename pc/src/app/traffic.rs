@@ -74,7 +74,7 @@ pub(super) fn exe_name(value: &str) -> Option<String> {
     Some(name)
 }
 
-fn processes() -> Vec<String> {
+pub(super) fn processes() -> Vec<String> {
     let mut names = std::collections::BTreeSet::new();
     // A local snapshot contains the executable basename even for processes
     // whose command line or full path we cannot access.
@@ -252,7 +252,10 @@ impl VpnApp {
             }
             self.syntax_check_result = None;
             self.save_settings();
+            self.features.result.clear();
+            self.features.check = None;
         }
+        self.rule_panel(ui, c);
     }
 }
 

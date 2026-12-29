@@ -2,6 +2,7 @@ use eframe::egui::{vec2, Color32, Painter, Pos2, Rect, Stroke};
 pub(super) fn detect(name: &str) -> Option<&'static str> {
     let s = name.to_lowercase();
     [
+        ("IN", "india|индия|mumbai|delhi|bangalore|мумбаи|дели"),
         ("DE", "germany|германия|berlin|frankfurt"),
         ("NL", "netherlands|нидерланды|амстердам|amsterdam|holland"),
         ("FI", "finland|финляндия|helsinki"),
@@ -76,6 +77,10 @@ pub(super) fn draw(p: &Painter, at: Pos2, id: &str) -> bool {
         p.vline(at.x + x, r.y_range(), Stroke::new(width, color));
     };
     match id {
+        "IN" => {
+            tricolor(&[orange, white, green], false);
+            p.circle_filled(at, 2.4, blue);
+        }
         "DE" => tricolor(&[black, red, gold], false),
         "NL" => tricolor(&[red, white, blue], false),
         "RU" => tricolor(&[white, blue, red], false),

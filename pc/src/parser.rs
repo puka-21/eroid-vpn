@@ -60,8 +60,17 @@ pub fn parse_vless(raw: &str) -> Option<Node> {
         .get("fp")
         .cloned()
         .unwrap_or_else(|| "chrome".to_string());
-    let pbk = params.get("pbk").cloned().unwrap_or_default();
-    let sid = params.get("sid").cloned().unwrap_or_default();
+    let pbk = params
+        .get("pbk")
+        .or_else(|| params.get("publicKey"))
+        .or_else(|| params.get("public_key"))
+        .cloned()
+        .unwrap_or_default();
+    let sid = params
+        .get("sid")
+        .or_else(|| params.get("shortId"))
+        .cloned()
+        .unwrap_or_default();
     let net = params
         .get("type")
         .map(|s| s.as_str())
@@ -110,11 +119,12 @@ pub fn parse_vless(raw: &str) -> Option<Node> {
             "type": "ws",
             "path": path,
             "headers": {
-                "Host": sni
+                "Host": params.get("host").unwrap_or(&sni)
             }
         });
+    } else if net == "grpc" {
+        outbound["transport"] = serde_json::json!({"type":"grpc","service_name":params.get("serviceName").or_else(||params.get("path")).map(String::as_str).unwrap_or("")});
     }
-
     Some(Node {
         name: tag.clone(),
         node_type: NodeType::Outbound,
@@ -371,7 +381,7 @@ fn subscription_request(input: &str, hwid: &str) -> Result<ureq::Request, String
         .redirects(0)
         .build()
         .get(url.as_str())
-        .set("User-Agent", "EROID-VPN/1.5")
+        .set("User-Agent", "EROID-VPN/1.6")
         .timeout(std::time::Duration::from_secs(20));
     Ok(if hwid.is_empty() {
         req
@@ -446,7 +456,11 @@ fn parse_subscription(input: &str, hwid: &str) -> Result<SubscriptionResult, Str
     let mut nodes = Vec::new();
 
     // 0. Try a JSON subscription with outbound definitions
-    if content.trim().starts_with('[') {
+    let content = content.trim_start_matches('\u{feff}').to_owned();
+    let content = safe_b64decode(&content)
+        .filter(|s| s.trim().starts_with(['{', '[']))
+        .unwrap_or(content);
+    if content.trim().starts_with(['[', '{']) {
         let json_nodes = parse_remnawave_json(&content);
         if !json_nodes.is_empty() {
             return Ok(SubscriptionResult {
@@ -600,195 +614,155 @@ fn parse_subscription(input: &str, hwid: &str) -> Result<SubscriptionResult, Str
 }
 
 fn urlencoding_decode(s: &str) -> String {
-    url::form_urlencoded::parse(s.as_bytes())
-        .map(|(k, _)| k.into_owned())
-        .collect::<Vec<_>>()
-        .join("")
+    let query = format!("v={}", s.replace('+', "%2B").replace('&', "%26"));
+    url::form_urlencoded::parse(query.as_bytes())
+        .next()
+        .map(|(_, v)| v.into_owned())
+        .unwrap_or_default()
 }
 
 pub fn parse_remnawave_json(content: &str) -> Vec<Node> {
+    use serde_json::{json, Value};
+    fn field<'a>(obj: &'a Value, keys: &[&str]) -> Option<&'a str> {
+        keys.iter()
+            .find_map(|k| obj[*k].as_str().filter(|v| !v.is_empty()))
+    }
     let mut nodes = Vec::new();
-    let val: serde_json::Value = match serde_json::from_str(content) {
-        Ok(v) => v,
-        Err(_) => return nodes,
+    let Ok(val) = serde_json::from_str::<Value>(content) else {
+        return nodes;
     };
-
-    let items = match val.as_array() {
-        Some(arr) => arr,
-        None => return nodes,
-    };
-
-    for item in items {
-        let remarks = item
-            .get("remarks")
-            .and_then(|r| r.as_str())
-            .unwrap_or("Proxy")
-            .to_string();
-        let outbounds = match item.get("outbounds").and_then(|o| o.as_array()) {
-            Some(obs) => obs,
-            None => continue,
+    for item in val
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_else(|| std::slice::from_ref(&val))
+    {
+        let Some(list) = item["outbounds"].as_array() else {
+            continue;
         };
-
-        for ob in outbounds {
-            let proto = ob
-                .get("protocol")
-                .or_else(|| ob.get("type"))
-                .and_then(|p| p.as_str())
+        let title = field(item, &["remarks", "name"]);
+        for ob in list {
+            let protocol = field(ob, &["protocol", "type"])
                 .unwrap_or("")
-                .to_lowercase();
-            if proto == "vless" {
-                let mut server = String::new();
-                let mut port = 443u16;
-                let mut uuid = String::new();
-                let mut flow = String::new();
-
-                if let Some(vnext) = ob
-                    .get("settings")
-                    .and_then(|s| s.get("vnext"))
-                    .and_then(|v| v.as_array())
-                    .and_then(|a| a.first())
-                {
-                    server = vnext
-                        .get("address")
-                        .and_then(|a| a.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    port = u16::try_from(vnext.get("port").and_then(|p| p.as_u64()).unwrap_or(443))
-                        .unwrap_or(0);
-                    if let Some(user) = vnext
-                        .get("users")
-                        .and_then(|u| u.as_array())
-                        .and_then(|a| a.first())
-                    {
-                        uuid = user
-                            .get("id")
-                            .and_then(|i| i.as_str())
-                            .unwrap_or("")
-                            .to_string();
-                        flow = user
-                            .get("flow")
-                            .and_then(|f| f.as_str())
-                            .unwrap_or("")
-                            .to_string();
-                    }
-                } else if let Some(srv) = ob.get("server").and_then(|s| s.as_str()) {
-                    server = srv.to_string();
-                    port = u16::try_from(
-                        ob.get("server_port")
-                            .or_else(|| ob.get("port"))
-                            .and_then(|p| p.as_u64())
-                            .unwrap_or(443),
-                    )
-                    .unwrap_or(0);
-                    uuid = ob
-                        .get("uuid")
-                        .and_then(|u| u.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    flow = ob
-                        .get("flow")
-                        .and_then(|f| f.as_str())
-                        .unwrap_or("")
-                        .to_string();
+                .to_ascii_lowercase();
+            if !matches!(protocol.as_str(), "vless" | "trojan" | "shadowsocks") {
+                continue;
+            }
+            let stream = &ob["streamSettings"];
+            let tls = stream.get("tlsSettings").unwrap_or(&ob["tls"]);
+            let reality = stream.get("realitySettings").unwrap_or(&tls["reality"]);
+            let sec = field(stream, &["security"]).unwrap_or(if tls["enabled"] == true {
+                if reality["enabled"] == true {
+                    "reality"
+                } else {
+                    "tls"
                 }
-
-                if server.is_empty() || server == "0.0.0.0" {
+            } else {
+                "none"
+            });
+            let transport = &ob["transport"];
+            let net = field(stream, &["network"])
+                .or_else(|| field(transport, &["type"]))
+                .unwrap_or("tcp");
+            let tag = field(ob, &["remarks", "tag"])
+                .filter(|s| !matches!(*s, "proxy" | "outbound" | "Proxy"));
+            let servers = &ob["settings"][if protocol == "vless" {
+                "vnext"
+            } else {
+                "servers"
+            }];
+            for endpoint in servers
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_else(|| std::slice::from_ref(ob))
+            {
+                let Some(address) = field(endpoint, &["address", "server"]) else {
                     continue;
-                }
-
-                let mut outbound = serde_json::json!({
-                    "type": "vless",
-                    "tag": remarks,
-                    "server": server,
-                    "server_port": port,
-                    "uuid": uuid
-                });
-
-                if !flow.is_empty() {
-                    outbound["flow"] = serde_json::Value::String(flow);
-                }
-
-                let stream = ob.get("streamSettings");
-                let security = stream
-                    .and_then(|s| s.get("security"))
-                    .and_then(|sec| sec.as_str())
-                    .unwrap_or(if ob["tls"]["enabled"] == true {
-                        "tls"
-                    } else {
-                        "none"
+                };
+                let port = endpoint
+                    .get("server_port")
+                    .or_else(|| endpoint.get("port"))
+                    .map(|v| {
+                        v.as_u64()
+                            .and_then(|p| u16::try_from(p).ok())
+                            .or_else(|| v.as_str()?.parse().ok())
+                            .unwrap_or(0)
                     })
-                    .to_lowercase();
-                let mut is_reality = false;
-
-                if security == "reality" {
-                    is_reality = true;
-                    let reality = stream.and_then(|s| s.get("realitySettings"));
-                    let server_name = reality
-                        .and_then(|r| r.get("serverName"))
-                        .and_then(|s| s.as_str())
-                        .unwrap_or(&server);
-                    let public_key = reality
-                        .and_then(|r| r.get("publicKey"))
-                        .and_then(|k| k.as_str())
-                        .unwrap_or("");
-                    let short_id = reality
-                        .and_then(|r| r.get("shortId"))
-                        .and_then(|s| s.as_str())
-                        .unwrap_or("");
-                    let fingerprint = reality
-                        .and_then(|r| r.get("fingerprint"))
-                        .and_then(|f| f.as_str())
-                        .unwrap_or("chrome");
-
-                    outbound["tls"] = serde_json::json!({
-                        "enabled": true,
-                        "server_name": server_name,
-                        "utls": {
-                            "enabled": true,
-                            "fingerprint": fingerprint
-                        },
-                        "reality": {
-                            "enabled": true,
-                            "public_key": public_key,
-                            "short_id": short_id
-                        }
-                    });
-                } else if security == "tls" {
-                    let tls_settings = stream
-                        .and_then(|s| s.get("tlsSettings"))
-                        .or_else(|| ob.get("tls"));
-                    let server_name = tls_settings
-                        .and_then(|t| t.get("serverName").or_else(|| t.get("server_name")))
-                        .and_then(|s| s.as_str())
-                        .unwrap_or(&server);
-                    let fingerprint = tls_settings
-                        .and_then(|t| t.get("fingerprint"))
-                        .and_then(|f| f.as_str())
-                        .unwrap_or("chrome");
-                    outbound["tls"] = serde_json::json!({
-                        "enabled": true,
-                        "server_name": server_name,
-                        "utls": {
-                            "enabled": true,
-                            "fingerprint": fingerprint
-                        }
-                    });
-                }
-
-                nodes.push(Node {
-                    name: remarks.clone(),
-                    node_type: NodeType::Outbound,
-                    protocol: if is_reality {
-                        "VLESS-Reality".to_string()
+                    .unwrap_or(443);
+                for user in endpoint["users"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_else(|| std::slice::from_ref(endpoint))
+                {
+                    let name = if list.len() > 1 {
+                        tag.or(title)
                     } else {
-                        "VLESS".to_string()
-                    },
-                    config: outbound,
-                    address: server,
-                    port,
-                    ping: None,
-                });
-                break;
+                        title.or(tag)
+                    }
+                    .unwrap_or(address);
+                    let mut cfg =
+                        json!({"type":protocol,"tag":name,"server":address,"server_port":port});
+                    if protocol == "vless" {
+                        cfg["uuid"] = json!(field(user, &["id", "uuid"]));
+                        if let Some(flow) = field(user, &["flow"]) {
+                            cfg["flow"] = json!(flow);
+                        }
+                    } else {
+                        cfg["password"] = json!(field(user, &["password"]));
+                        if protocol == "shadowsocks" {
+                            cfg["method"] = json!(field(user, &["method"]));
+                        }
+                    }
+                    if matches!(sec, "reality" | "tls") {
+                        let params = if sec == "reality" { reality } else { tls };
+                        let sni = field(params, &["serverName", "server_name"])
+                            .or_else(|| field(tls, &["server_name"]))
+                            .unwrap_or(address);
+                        let fp = field(params, &["fingerprint"])
+                            .or_else(|| field(&tls["utls"], &["fingerprint"]))
+                            .unwrap_or("chrome");
+                        cfg["tls"] = json!({"enabled":true,"server_name":sni,"utls":{"enabled":true,"fingerprint":fp}});
+                        if sec == "reality" {
+                            cfg["tls"]["reality"] = json!({"enabled":true,"public_key":field(reality,&["publicKey","public_key","password"]),"short_id":field(reality,&["shortId","short_id"]).unwrap_or("")});
+                        }
+                    }
+                    match net {
+                        "ws" => {
+                            let ws = stream.get("wsSettings").unwrap_or(transport);
+                            cfg["transport"] =
+                                json!({"type":"ws","path":field(ws,&["path"]).unwrap_or("/")});
+                            if let Some(host) = field(ws, &["host"])
+                                .or_else(|| field(&ws["headers"], &["Host", "host"]))
+                            {
+                                cfg["transport"]["headers"] = json!({"Host":host});
+                            }
+                        }
+                        "grpc" => {
+                            let grpc = stream.get("grpcSettings").unwrap_or(transport);
+                            cfg["transport"] = json!({"type":"grpc","service_name":field(grpc,&["serviceName","service_name"]).unwrap_or("")});
+                        }
+                        "tcp" | "raw" => {}
+                        _ => continue,
+                    }
+                    let node = Node {
+                        name: name.to_string(),
+                        node_type: NodeType::Outbound,
+                        protocol: if protocol == "vless" && sec == "reality" {
+                            "VLESS-Reality".to_owned()
+                        } else {
+                            protocol.to_uppercase()
+                        },
+                        config: cfg,
+                        address: address.into(),
+                        port,
+                        ping: None,
+                    };
+                    if crate::generator::supported_node(&node) {
+                        nodes.push(node);
+                        if nodes.len() >= 512 {
+                            return nodes;
+                        }
+                    }
+                }
             }
         }
     }

@@ -25,10 +25,10 @@ import com.eroid.vpn.ui.theme.LocalThemeColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private data class AppItem(val id: String, val label: String)
+internal data class AppItem(val id: String, val label: String)
 
 @Suppress("DEPRECATION")
-private fun launchableApps(context: Context): List<AppItem> {
+internal fun launchableApps(context: Context): List<AppItem> {
     val pm = context.packageManager
     val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
     return pm.queryIntentActivities(intent, 0)
@@ -41,7 +41,7 @@ private fun launchableApps(context: Context): List<AppItem> {
 }
 
 @Composable
-fun TrafficPanel(traffic: Traffic, active: Traffic?, nodes: List<Node>, save: (Traffic) -> Unit) {
+fun TrafficPanel(traffic: Traffic, active: Traffic?, nodes: List<Node>, core: CoreConfig, saveRules:(List<com.eroid.vpn.core.GeoRule>)->Unit, save: (Traffic) -> Unit) {
     val c = LocalThemeColors.current
     val context = LocalContext.current.applicationContext
     val focus = LocalFocusManager.current
@@ -88,6 +88,7 @@ fun TrafficPanel(traffic: Traffic, active: Traffic?, nodes: List<Node>, save: (T
                 }
             }
         }
+        item { RulesPanel(core,saveRules) }
         item {
             Panel {
                 if (traffic.mode == TrafficMode.APPS) {

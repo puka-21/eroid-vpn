@@ -7,7 +7,7 @@ import android.os.Build
 import com.eroid.vpn.service.EroidVpnService
 import kotlinx.coroutines.*
 import java.io.File
-import java.io.FileOutputStream
+
 
 class EroidApplication : Application() {
 
@@ -20,26 +20,11 @@ class EroidApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        // Remove obsolete packaged datasets left by earlier installs.
+        listOf("geoip-ru.srs","geosite-category-ru.srs").forEach { File(filesDir,"rules/$it").delete() }
         CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
             EroidVpnService.status.collect { state -> runCatching { VpnWidget.update(this@EroidApplication, state) } }
         }
-    }
-
-    fun extractRuleSets() {
-        try {
-            val rulesDir = File(filesDir, "rules")
-            if (!rulesDir.exists()) rulesDir.mkdirs()
-            listOf("geoip-ru.srs", "geosite-category-ru.srs").forEach { fileName ->
-                val destFile = File(rulesDir, fileName)
-                if (!destFile.exists() || destFile.length() == 0L) {
-                    assets.open("rules/$fileName").use { input ->
-                        FileOutputStream(destFile).use { output ->
-                            input.copyTo(output)
-                        }
-                    }
-                }
-            }
-        } catch (_: Exception) {}
     }
 
     fun createNotificationChannel() {

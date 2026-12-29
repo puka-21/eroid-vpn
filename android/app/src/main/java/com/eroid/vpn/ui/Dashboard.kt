@@ -139,9 +139,10 @@ private fun Connection(status: VpnStatus, selected: Node?, active: Node?, traffi
         pending -> c.pingMedium
         connected -> c.primary
         else -> c.secondaryText }
+    val waiting by EroidVpnService.waiting.collectAsState()
     val label = when(status) {
         VpnStatus.CONNECTED -> "ПОДКЛЮЧЕНО"
-        VpnStatus.CONNECTING -> "ПОДКЛЮЧЕНИЕ"
+        VpnStatus.CONNECTING -> if(waiting)"ОЖИДАНИЕ · VPN ВЫКЛЮЧЕН" else "ПОДКЛЮЧЕНИЕ"
         VpnStatus.DISCONNECTING -> "ОТКЛЮЧЕНИЕ"
         VpnStatus.DISCONNECTED -> "ОТКЛЮЧЕНО"
         VpnStatus.BLOCKED -> "ТРАФИК ЗАБЛОКИРОВАН"
@@ -258,6 +259,7 @@ fun Dashboard(status: VpnStatus, active: Node?, selected: Node?, profiles: List<
     var menu by remember { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize(),contentPadding = PaddingValues(bottom = 16.dp)) {
         item { Connection(status,selected,active,traffic,activeTraffic,backupId,toggle) }
+        item { LocationRow(status,active) }
         item {
             Row(Modifier.padding(top = 7.dp),verticalAlignment = Alignment.CenterVertically) {
                 Text("Профили",fontWeight = FontWeight.Bold,fontSize = 17.sp,modifier = Modifier.weight(1f))

@@ -40,7 +40,14 @@ struct WindowsOptions {
 
 fn valid_link(s: &str) -> bool {
     s.len() <= 16384
-        && !s.chars().any(|c| c.is_whitespace() || c.is_control())
+        && !s.chars().any(char::is_control)
+        && !s
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .chars()
+            .any(char::is_whitespace)
+        && (!s.starts_with("https:") || !s.chars().any(char::is_whitespace))
         && url::Url::parse(s).is_ok_and(|u| {
             u.has_host()
                 && (u.scheme() != "https" || (u.username().is_empty() && u.password().is_none()))
@@ -83,8 +90,8 @@ impl Backup {
             .into(),
             sites: t.sites.clone(),
             apps: t.apps.clone(),
-            geo_site: c.enable_geosite_ru,
-            geo_ip: c.enable_geoip_ru,
+            geo_site: false,
+            geo_ip: false,
             ad_block: c.enable_adblock,
             bypass: c
                 .custom_bypass_domains
@@ -162,8 +169,7 @@ impl Backup {
         s.theme = theme(&self.theme).unwrap_or(s.theme);
         s.dns = self.dns;
         let c = &mut s.core_config;
-        c.enable_geosite_ru = self.geo_site;
-        c.enable_geoip_ru = self.geo_ip;
+        // Legacy regional flags no longer change routing.
         c.enable_adblock = self.ad_block;
         c.custom_bypass_domains = self.bypass.join(", ");
         c.utls_fingerprint = self.fingerprint;

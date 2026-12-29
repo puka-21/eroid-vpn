@@ -21,7 +21,7 @@ pub(super) struct Recovery {
     mode: RunMode,
     port: u16,
     guard: bool,
-    probe: Probe,
+    pub(super) probe: Probe,
     traffic: crate::types::Traffic,
     next: Instant,
     network_at: Instant,
@@ -200,7 +200,7 @@ impl VpnApp {
 pub(super) struct Bench {
     rx: Option<Receiver<(String, Result<f64, String>)>>,
     cancel: Arc<AtomicBool>,
-    scores: HashMap<String, Result<f64, String>>,
+    pub(super) scores: HashMap<String, Result<f64, String>>,
     done: usize,
     total: usize,
     all: bool,

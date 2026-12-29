@@ -35,7 +35,7 @@ class BoxRunner(private val context: Context) {
         }
     }
 
-    fun start(configJson: String, platformInterface: PlatformInterface, rates: (Pair<Long,Long>?) -> Unit, onStopped: () -> Unit): Boolean {
+    fun start(configJson: String, platformInterface: PlatformInterface, countTraffic: Boolean = true, rates: (Pair<Long,Long>?) -> Unit, onStopped: () -> Unit): Boolean {
 
         return try {
             ensureSetup()
@@ -76,7 +76,14 @@ class BoxRunner(private val context: Context) {
                     statusInterval = 1_000_000_000L
                 }
                 val handler = object : CommandClientHandler {
-                    override fun writeStatus(status: StatusMessage?) {
+                    private var down=0L
+                private var up=0L
+                override fun writeStatus(status: StatusMessage?) {
+                    if(countTraffic && status?.trafficAvailable == true) {
+                        TrafficHistory.add(context,status.downlinkTotal-down,status.uplinkTotal-up)
+                        down=status.downlinkTotal
+                        up=status.uplinkTotal
+                    }
                         rates(if (status?.trafficAvailable == true) status.downlink to status.uplink else null)
                     }
                     override fun disconnected(message: String?) { rates(null) }

@@ -27,6 +27,7 @@ import com.eroid.vpn.service.EroidVpnService
 import com.eroid.vpn.ui.theme.LocalThemeColors
 
 private val countries = mapOf(
+    "IN" to "india|индия|mumbai|delhi|bangalore|мумбаи|дели",
     "DE" to "germany|германия|berlin|frankfurt",
     "NL" to "netherlands|нидерланды|амстердам|amsterdam|holland",
     "FI" to "finland|финляндия|helsinki",
@@ -150,7 +151,7 @@ internal fun AdvancedSettings(s:AppSettings,save:(AppSettings)->Unit){
         Action("Диагностика подключения"){
             val node=nodes.getOrNull(s.selectedNodeIndex)
             val cm=host.getSystemService(ConnectivityManager::class.java)
-            val profilesOk=node!=null && runCatching{ ConfigGenerator().generateJson(node,s.core,null,nodes) }.isSuccess
+            val profilesOk=node!=null && runCatching{ ConfigGenerator().generateJson(node,s.core,java.io.File(host.filesDir,"rules"),nodes) }.isSuccess
             report=listOf(
                 if(cm.activeNetwork==null)"Нет активной сети" else "Сеть доступна",
                 if(runCatching { VpnService.prepare(host)==null }.getOrDefault(false)) "VPN разрешён" else "Подтвердите системный запрос VPN",
@@ -166,7 +167,7 @@ internal fun AdvancedSettings(s:AppSettings,save:(AppSettings)->Unit){
         Text("Повторная проверка при запуске и возврате из фона. VPN продолжает работать.",fontSize=13.sp,color=c.secondaryText)
     }
     Panel {
-        Text("Обновления · 1.5.0",fontWeight=FontWeight.Bold)
+        Text("Обновления · 1.6.0",fontWeight=FontWeight.Bold)
         Toggle("Загружать из GitHub при запуске",s.checkUpdates){save(s.copy(checkUpdates=it)); if(it)host.updateClient.check()}
         Text(host.updateClient.message,fontSize=13.sp,color=c.secondaryText)
         if(host.updateClient.ready) Action("Установить обновление"){host.updateClient.install()}

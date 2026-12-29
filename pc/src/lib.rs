@@ -1,6 +1,7 @@
 pub mod app;
 pub mod embed;
 pub mod generator;
+pub mod geo;
 pub mod parser;
 pub mod pinger;
 pub mod runner;

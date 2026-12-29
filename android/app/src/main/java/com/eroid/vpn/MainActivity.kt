@@ -18,6 +18,9 @@ import android.view.WindowManager
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -101,11 +104,19 @@ class MainActivity : ComponentActivity() {
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
+    private var watchNext=false
+    fun watchApps(settings:AppSettings) {
+        if (EroidVpnService.waiting.value) { disconnect();return }
+        if(!usageGranted(this)) {toast("Разрешите доступ к статистике использования для EROID VPN");return}
+        val selected = settings.subscriptions.flatMap{it.servers}.getOrNull(settings.selectedNodeIndex)
+        if(selected==null || settings.core.traffic.empty){toast("Сначала выберите сервер и настройте трафик");return}
+        connect(selected,settings.core,true)
+    }
     private fun startTunnel() {
         val (node, core) = pending ?: return
         pending = null
         val intent = Intent(this, EroidVpnService::class.java).apply {
-            action = EroidVpnService.ACTION_START
+            action = if(watchNext) EroidVpnService.ACTION_WATCH else EroidVpnService.ACTION_START
             putExtra(EroidVpnService.EXTRA_NODE, node)
             putExtra(EroidVpnService.EXTRA_CORE, core)
         }
@@ -113,7 +124,8 @@ class MainActivity : ComponentActivity() {
             .onFailure { toast("Не удалось запустить службу VPN") }
     }
 
-    private fun connect(node: Node, core: CoreConfig) {
+    private fun connect(node: Node, core: CoreConfig,watch:Boolean=false) {
+        watchNext=watch
         pending = node to core
         runCatching {
             val intent = VpnService.prepare(this)
@@ -164,6 +176,12 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Client() {
         var settings by remember { mutableStateOf(prefs.loadSettings()) }
+        LaunchedEffect(settings.reminders,settings.subscriptions) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                ExpiryJob.schedule(applicationContext,settings.reminders)
+                ExpiryJob.checkDates(applicationContext,settings)
+            }
+        }
         val status by EroidVpnService.status.collectAsState()
         val activeTraffic by EroidVpnService.activeTraffic.collectAsState()
         val active by EroidVpnService.currentNode.collectAsState()
@@ -254,14 +272,21 @@ class MainActivity : ComponentActivity() {
         EroidVpnTheme(settings.theme, settings.accent) {
             Shell(page, { if (it == Page.Servers) servers() else page = it },
                 scan = { scan = true; page = Page.Subscriptions }) {
+                key(page) {
+                    val entrance = remember { Animatable(0f) }
+                    LaunchedEffect(Unit) { entrance.animateTo(1f, tween(180)) }
+                    Box(Modifier.fillMaxSize().graphicsLayer {
+                        alpha = .35f + .65f * entrance.value
+                        translationY = 7.dp.toPx() * (1f - entrance.value)
+                    }) {
                 when (page) {
                     Page.Home -> Dashboard(
-                        status, active, selected, profiles, settings.selectedNodeIndex, pinging, busy,
+                        status, active, if(settings.autoBest && active!=null) active else selected, profiles, settings.selectedNodeIndex, pinging, busy,
                         settings.core.traffic, activeTraffic,settings.core.fallback,
                         navigate = { if (it == Page.Servers) servers() else page = it },
                         ping = ::ping,
                         refresh = { refresh(profiles.map { it.url }) },
-                        select = { i -> save(settings.copy(selectedNodeIndex = i)) },
+                        select = { i -> save(settings.copy(selectedNodeIndex = i,autoBest=false)) },
                         toggle = {
                             when {
                                 measuring != null -> toast("Сначала завершите проверку скорости")
@@ -277,12 +302,12 @@ class MainActivity : ComponentActivity() {
                         }
                     )
                     Page.Servers -> ServerList(
-                        profiles, settings.selectedNodeIndex, filter, busy, pinging,
+                        profiles, settings.selectedNodeIndex, filter, busy, pinging, settings, ::save,
                         onFilter = { filter = it },
                         refresh = { refresh(profiles.map { it.url }) }, ping = ::ping,
                         add = { page = Page.Subscriptions },
                         select = {
-                            save(settings.copy(selectedNodeIndex = it))
+                            save(settings.copy(selectedNodeIndex = it,autoBest=false))
                             page = Page.Home
                             if (status == VpnStatus.CONNECTED) toast("Сервер сменится при следующем подключении")
                         }
@@ -320,11 +345,14 @@ class MainActivity : ComponentActivity() {
                             toast("Настройки применены. Новых подписок — ${added.size}")
                         },
                     )
-                    Page.Traffic -> TrafficPanel(settings.core.traffic, activeTraffic, nodes) {
+                    Page.Traffic -> TrafficPanel(settings.core.traffic, activeTraffic, nodes,settings.core,
+                        { rules -> save(settings.copy(core=settings.core.copy(rules=rules))) }) {
                         save(settings.copy(core = settings.core.copy(traffic = it)))
                     }
                     Page.Protection -> Protection(settings.core) { save(settings.copy(core = it)) }
                     Page.Logs -> LogPanel(logs, { logs.clear() }, { copy("Журнал", logs.joinToString("\n")) })
+                    }
+                }
                 }
             }
         }

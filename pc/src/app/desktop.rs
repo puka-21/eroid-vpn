@@ -248,6 +248,25 @@ pub(super) struct Desktop {
 }
 
 impl Desktop {
+    pub fn remind(&self, message: &str) {
+        if self.hwnd == 0 {
+            return;
+        }
+        unsafe {
+            let mut data: NOTIFYICONDATAW = std::mem::zeroed();
+            data.cbSize = std::mem::size_of_val(&data) as u32;
+            data.hWnd = self.hwnd as HWND;
+            data.uID = 1;
+            data.uFlags = NIF_INFO;
+            for (dst, c) in data.szInfoTitle.iter_mut().zip("EROID VPN".encode_utf16()) {
+                *dst = c;
+            }
+            for (dst, c) in data.szInfo.iter_mut().zip(message.encode_utf16().take(255)) {
+                *dst = c;
+            }
+            Shell_NotifyIconW(NIM_MODIFY, &data);
+        }
+    }
     pub fn new(
         ctx: &egui::Context,
         cc: Option<&eframe::CreationContext<'_>>,

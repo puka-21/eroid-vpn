@@ -24,7 +24,7 @@ class SubscriptionFetcher() {
 
     internal fun request(url: String, hwid: String?): Request {
         require(subscriptionLink(url) && url.startsWith("https://"))
-        val builder = Request.Builder().url(url).header("User-Agent", "EROID-VPN/1.5")
+        val builder = Request.Builder().url(url).header("User-Agent", "EROID-VPN/1.6")
         if (!hwid.isNullOrEmpty()) {
             require(validHwid(hwid))
             builder.header("X-HWID", hwid)
@@ -52,9 +52,9 @@ class SubscriptionFetcher() {
                 val source = requireNotNull(response.body).source()
                 if (source.request(2_097_153L)) return@withContext FetchResult.Error("Подписка превышает 2 МиБ")
                 val rawBody = source.readUtf8()
-                val trimmed = rawBody.trim()
+                val trimmed = rawBody.removePrefix("\uFEFF").trim()
 
-                val textToParse = if (trimmed.startsWith("[") || trimmed.contains("proxies:") || trimmed.contains("://")) {
+                val textToParse = if (trimmed.startsWith("[") || trimmed.startsWith("{") || trimmed.contains("proxies:") || trimmed.contains("://")) {
                     trimmed
                 } else {
                     tryDecodeBase64(trimmed)
@@ -103,7 +103,7 @@ class SubscriptionFetcher() {
     private fun tryDecodeBase64(input: String): String {
         val cleaned = input.trim().replace("\r", "").replace("\n", "")
         return try {
-            val bytes = Base64.decode(cleaned, Base64.DEFAULT)
+            val bytes = Base64.decode(cleaned, if ('-' in cleaned || '_' in cleaned) Base64.URL_SAFE else Base64.DEFAULT)
             String(bytes, StandardCharsets.UTF_8)
         } catch (_: Exception) {
             input
@@ -112,7 +112,7 @@ class SubscriptionFetcher() {
 
     fun parseNodes(text: String): List<Node> {
         val trimmedText = text.trim()
-        if (trimmedText.startsWith("[")) {
+        if (trimmedText.startsWith("[") || trimmedText.startsWith("{")) {
             val jsonNodes = parseRemnawaveJson(trimmedText)
             if (jsonNodes.isNotEmpty()) {
                 return jsonNodes
@@ -139,94 +139,78 @@ class SubscriptionFetcher() {
         return result.filter(::supportedNode).take(512)
     }
 
+    private fun com.google.gson.JsonObject?.str(vararg names: String): String? =
+        names.firstNotNullOfOrNull { key -> this?.get(key)?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() } }
+
     fun parseRemnawaveJson(jsonStr: String): List<Node> {
+        val root = runCatching { JsonParser.parseString(jsonStr) }.getOrNull() ?: return emptyList()
         val list = mutableListOf<Node>()
-        try {
-            val jsonArray = JsonParser.parseString(jsonStr).asJsonArray
-            for (element in jsonArray) {
-                val item = element.asJsonObject
-                val remarks = item.get("remarks")?.asString ?: "Proxy"
-                val outbounds = item.getAsJsonArray("outbounds") ?: continue
-
-                for (obElem in outbounds) {
-                    val ob = obElem.asJsonObject
-                    val proto = ob.get("protocol")?.asString ?: ob.get("type")?.asString ?: ""
-                    if (proto.equals("vless", ignoreCase = true)) {
-                        var server = ""
-                        var port = 443
-                        var uuid = ""
-                        var flow: String? = null
-
-                        val settings = ob.getAsJsonObject("settings")
-                        if (settings != null && settings.has("vnext")) {
-                            val vnextArr = settings.getAsJsonArray("vnext")
-                            if (vnextArr != null && vnextArr.size() > 0) {
-                                val vnext = vnextArr[0].asJsonObject
-                                server = vnext.get("address")?.asString ?: ""
-                                port = vnext.get("port")?.asInt ?: 443
-                                val users = vnext.getAsJsonArray("users")
-                                if (users != null && users.size() > 0) {
-                                    val user = users[0].asJsonObject
-                                    uuid = user.get("id")?.asString ?: ""
-                                    flow = user.get("flow")?.asString
-                                }
-                            }
-                        } else if (ob.has("server")) {
-                            server = ob.get("server")?.asString ?: ""
-                            port = ob.get("server_port")?.asInt ?: ob.get("port")?.asInt ?: 443
-                            uuid = ob.get("uuid")?.asString ?: ""
-                            flow = ob.get("flow")?.asString
-                        }
-
-                        if (server.isBlank() || server == "0.0.0.0") continue
-
-                        val stream = ob.getAsJsonObject("streamSettings")
-                        val security = stream?.get("security")?.asString ?: if (ob.getAsJsonObject("tls")?.get("enabled")?.asBoolean == true) "tls" else "none"
-                        var pbk: String? = null
-                        var sid: String? = null
-                        var sni: String? = null
-                        var fp = "chrome"
-
-                        if (security.equals("reality", ignoreCase = true)) {
-                            val reality = stream?.getAsJsonObject("realitySettings")
-                            sni = reality?.get("serverName")?.asString ?: server
-                            pbk = reality?.get("publicKey")?.asString
-                            sid = reality?.get("shortId")?.asString
-                            fp = reality?.get("fingerprint")?.asString ?: "chrome"
-                        } else if (security.equals("tls", ignoreCase = true)) {
-                            val tls = stream?.getAsJsonObject("tlsSettings") ?: ob.getAsJsonObject("tls")
-                            sni = tls?.get("serverName")?.asString ?: tls?.get("server_name")?.asString ?: server
-                            fp = tls?.get("fingerprint")?.asString ?: "chrome"
-                        }
-
-                        val vless = VlessConfig(
-                            uuid = uuid,
-                            flow = flow,
-                            security = security,
-                            sni = sni,
-                            fp = fp,
-                            pbk = pbk,
-                            sid = sid
-                        )
-
-                        list.add(Node(
-                            name = remarks,
-                            address = server,
-                            port = port,
-                            type = NodeType.VLESS,
-                            rawUri = "vless://$uuid@$server:$port",
-                            vless = vless
-                        ))
-                        break
+        for (element in if (root.isJsonArray) root.asJsonArray else listOf(root)) {
+            if (!element.isJsonObject) continue
+            val item = element.asJsonObject
+            val outbounds = item["outbounds"]?.takeIf { it.isJsonArray }?.asJsonArray ?: continue
+            for (entry in outbounds) {
+                if (!entry.isJsonObject) continue
+                try {
+                    val ob = entry.asJsonObject
+                    val proto = ob.str("protocol", "type")?.lowercase() ?: continue
+                    if (proto !in listOf("vless", "trojan")) continue
+                    val title = item.str("remarks", "name")
+                    val tag = ob.str("remarks","tag")?.takeUnless { it.lowercase() in listOf("proxy","outbound") }
+                    val name = if (outbounds.size() > 1) tag ?: title else title ?: tag
+                    val stream = ob.getAsJsonObject("streamSettings")
+                    val tls = stream?.getAsJsonObject("tlsSettings") ?: ob.getAsJsonObject("tls")
+                    val reality = stream?.getAsJsonObject("realitySettings") ?: tls?.getAsJsonObject("reality")
+                    val sec = stream.str("security") ?: when {
+                        tls.str("enabled") != "true" -> "none"
+                        reality.str("enabled") == "true" -> "reality"
+                        else -> "tls"
                     }
+                    val pbk = reality.str("publicKey","public_key","password").takeIf { sec == "reality" }
+                    val sni = reality.str("serverName") ?: tls.str("serverName","server_name")
+                    val fp = reality.str("fingerprint") ?: tls.str("fingerprint") ?: tls?.getAsJsonObject("utls").str("fingerprint") ?: "chrome"
+                    val tr = ob.getAsJsonObject("transport")
+                    val net = stream.str("network") ?: tr.str("type") ?: "tcp"
+                    if (net !in listOf("ws","grpc","tcp","raw")) continue
+                    val ws = stream?.getAsJsonObject("wsSettings") ?: tr
+                    val grpc = stream?.getAsJsonObject("grpcSettings") ?: tr
+                    val path = if (net == "grpc") grpc.str("serviceName","service_name") else ws.str("path")
+                    val host = ws.str("host") ?: ws?.getAsJsonObject("headers").str("Host","host")
+                    val servers = ob.getAsJsonObject("settings")?.getAsJsonArray(if (proto=="vless") "vnext" else "servers")
+                    for (endpoint in servers ?: listOf(entry)) {
+                        if (!endpoint.isJsonObject) continue
+                        val server = endpoint.asJsonObject
+                        val address = server.str("address","server") ?: continue
+                        val port = (server.str("server_port","port") ?: "443").toIntOrNull() ?: continue
+                        for (value in server["users"]?.takeIf { it.isJsonArray }?.asJsonArray ?: listOf(endpoint)) {
+                            if (!value.isJsonObject) continue
+                            val user = value.asJsonObject
+                            val node = if (proto=="vless") {
+                                val id = user.str("id","uuid") ?: continue
+                                Node(name=name ?: address, address=address, port=port, type=NodeType.VLESS,
+                                    rawUri="vless://$id@$address:$port",
+                                    vless=VlessConfig(uuid=id,flow=user.str("flow"),security=sec,sni=sni ?: address,fp=fp,
+                                        pbk=pbk,sid=reality.str("shortId","short_id"),type=net,path=path,host=host))
+                            } else {
+                                if (sec!="tls" || net !in listOf("tcp","raw")) continue
+                                val password = user.str("password") ?: continue
+                                Node(name=name ?: address,address=address,port=port,type=NodeType.TROJAN,
+                                    rawUri="trojan://$password@$address:$port",trojan=TrojanConfig(password=password,sni=sni ?: address))
+                            }
+                            if (supportedNode(node)) list.add(node)
+                            if (list.size >= 512) return list
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Ignore only this outbound. Later profiles may still be valid.
                 }
             }
-        } catch (_: Exception) {}
-        return list.filter(::supportedNode).take(512)
+        }
+        return list
     }
 
     private fun parseVless(uriString: String): Node? {
-        val uri = URI(uriString)
+        val uri = URI(uriString.substringBefore('#').replace(" ","%20"))
         val userInfo = uri.userInfo ?: return null
         val host = uri.host ?: return null
         if (host == "0.0.0.0" || userInfo == "00000000-0000-0000-0000-000000000000") {
@@ -235,18 +219,18 @@ class SubscriptionFetcher() {
         val port = if (uri.port != -1) uri.port else 443
 
         val queryParams = parseQuery(uri.rawQuery)
-        val name = uri.fragment?.let { URLDecoder.decode(it, StandardCharsets.UTF_8.name()) } ?: "$host:$port"
+        val name = uriString.substringAfter('#',"").takeIf { it.isNotBlank() }?.let { URLDecoder.decode(it.replace("+","%2B"), StandardCharsets.UTF_8.name()) } ?: "$host:$port"
 
         val vless = VlessConfig(
             uuid = userInfo,
             flow = queryParams["flow"],
-            security = queryParams["security"] ?: "none",
-            sni = queryParams["sni"],
+            security = queryParams["security"]?.lowercase() ?: "none",
+            sni = queryParams["sni"] ?: queryParams["peer"],
             fp = queryParams["fp"] ?: "chrome",
-            pbk = queryParams["pbk"],
-            sid = queryParams["sid"],
+            pbk = queryParams["pbk"] ?: queryParams["publicKey"] ?: queryParams["public_key"],
+            sid = queryParams["sid"] ?: queryParams["shortId"],
             spx = queryParams["spx"],
-            path = queryParams["path"],
+            path = queryParams["serviceName"] ?: queryParams["path"],
             host = queryParams["host"],
             type = queryParams["type"] ?: "tcp"
         )
@@ -262,7 +246,7 @@ class SubscriptionFetcher() {
     }
 
     private fun parseTrojan(uriString: String): Node? {
-        val uri = URI(uriString)
+        val uri = URI(uriString.substringBefore('#').replace(" ","%20"))
         val password = uri.userInfo ?: return null
         val host = uri.host ?: return null
         if (host == "0.0.0.0") {
@@ -271,7 +255,7 @@ class SubscriptionFetcher() {
         val port = if (uri.port != -1) uri.port else 443
 
         val queryParams = parseQuery(uri.rawQuery)
-        val name = uri.fragment?.let { URLDecoder.decode(it, StandardCharsets.UTF_8.name()) } ?: "$host:$port"
+        val name = uriString.substringAfter('#',"").takeIf { it.isNotBlank() }?.let { URLDecoder.decode(it.replace("+","%2B"), StandardCharsets.UTF_8.name()) } ?: "$host:$port"
 
         val trojan = TrojanConfig(
             password = password,
@@ -290,12 +274,12 @@ class SubscriptionFetcher() {
     }
 
     private fun parseWireguard(uriString: String): Node? {
-        val uri = URI(uriString)
+        val uri = URI(uriString.substringBefore('#').replace(" ","%20"))
         val privateKey = uri.userInfo ?: return null
         val host = uri.host ?: return null
         val port = if (uri.port != -1) uri.port else 51820
         val queryParams = parseQuery(uri.rawQuery)
-        val name = uri.fragment?.let { URLDecoder.decode(it, StandardCharsets.UTF_8.name()) } ?: "WireGuard $host"
+        val name = uriString.substringAfter('#',"").takeIf { it.isNotBlank() }?.let { URLDecoder.decode(it.replace("+","%2B"), StandardCharsets.UTF_8.name()) } ?: "WireGuard $host"
 
         val peerPublicKey = queryParams["publickey"] ?: queryParams["peer_public_key"] ?: ""
         val localAddress = queryParams["ip"]?.split(",") ?: listOf("10.0.0.2/32")

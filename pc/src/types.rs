@@ -84,8 +84,8 @@ pub struct CoreConfig {
     pub strict_route: bool,
     pub auto_route: bool,
     pub utls_fingerprint: String,
-    pub enable_geosite_ru: bool,
-    pub enable_geoip_ru: bool,
+    #[serde(default)]
+    pub custom_rules: Vec<crate::geo::Rule>,
     pub enable_adblock: bool,
     pub custom_bypass_domains: String,
 }
@@ -100,8 +100,7 @@ impl Default for CoreConfig {
             strict_route: true,
             auto_route: true,
             utls_fingerprint: "chrome".to_string(),
-            enable_geosite_ru: false,
-            enable_geoip_ru: false,
+            custom_rules: Vec::new(),
             enable_adblock: false,
             custom_bypass_domains: String::new(),
         }
@@ -175,6 +174,13 @@ impl Default for AppSettings {
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
+    pub favorites: Vec<String>,
+    pub sort: u8,
+    pub auto_best: bool,
+    pub triggers: Vec<String>,
+    pub counters: std::collections::BTreeMap<u64, [u64; 2]>,
+    pub reminders: bool,
+    pub notified: std::collections::BTreeMap<String, u64>,
     pub fallback: String,
     pub reconnect: bool,
     pub compact: bool,
