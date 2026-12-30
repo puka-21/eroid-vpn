@@ -39,8 +39,9 @@ fn ok(code: u32) -> Result<(), String> {
     if code == 0 {
         Ok(())
     } else {
-        Err(format!(
-            "Не удалось включить блокировку Windows (0x{code:08X}). Запуск VPN отменён."
+        Err(crate::i18n::message(
+            "Не удалось включить блокировку Windows (0x{0}). Запуск VPN отменён.",
+            &[format!("{:08X}", code)],
         ))
     }
 }

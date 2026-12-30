@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::types::{hex_digest, CoreConfig, TrafficMode};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -64,12 +65,12 @@ fn parse(kind: &str, data: &str) -> Result<Set, String> {
         .filter(|s| !s.is_empty() && !s.starts_with('#'))
     {
         if kind == "geoip" || kind == "ip" {
-            cidr(line).ok_or("Неверная подсеть CIDR")?;
+            cidr(line).ok_or(tr("Неверная подсеть CIDR"))?;
             out.nets.push(line.into());
         } else {
             let name = line.trim_start_matches("+.").to_ascii_lowercase();
             if !domain(&name) {
-                return Err("Неподдерживаемая запись GeoSite".into());
+                return Err(tr("Неподдерживаемая запись GeoSite").into());
             }
             if kind == "domain" || line.starts_with("+.") {
                 out.suffix.push(name)
@@ -79,7 +80,7 @@ fn parse(kind: &str, data: &str) -> Result<Set, String> {
         }
     }
     if out.nets.is_empty() && out.exact.is_empty() && out.suffix.is_empty() {
-        return Err("Пустой набор правил".into());
+        return Err(tr("Пустой набор правил").into());
     }
     Ok(out)
 }
@@ -91,7 +92,10 @@ pub fn prepare(text: &str) -> Result<Vec<Rule>, String> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let err = format!("Строка {}. Пример — vpn geosite:youtube", i + 1);
+        let err = crate::i18n::message(
+            "Строка {0}. Пример — vpn geosite:youtube",
+            &[format!("{}", i + 1)],
+        );
         let (action, body) = line.split_once(' ').ok_or(&err)?;
         let (kind, key) = body.trim().split_once(':').ok_or(&err)?;
         if !matches!(action, "vpn" | "direct" | "block") || out.len() >= 32 {
@@ -123,26 +127,29 @@ pub fn prepare(text: &str) -> Result<Vec<Rule>, String> {
                     .set("User-Agent", "EROID-VPN/1.8")
                     .call()
                     .map_err(|_| {
-                        format!("{kind}:{key} — проверьте имя набора и доступ к GitHub")
+                        crate::i18n::message(
+                            "{0}:{1} — проверьте имя набора и доступ к GitHub",
+                            &[format!("{}", kind), format!("{}", key)],
+                        )
                     })?;
                 resp.into_reader()
                     .take(LIMIT as u64 + 1)
                     .read_to_string(&mut raw)
-                    .map_err(|_| "Ошибка чтения набора")?;
+                    .map_err(|_| tr("Ошибка чтения набора"))?;
                 size += raw.len();
                 if size > LIMIT {
-                    return Err("Суммарный лимит наборов 8 МиБ".into());
+                    return Err(tr("Суммарный лимит наборов 8 МиБ").into());
                 }
                 parse(kind, &raw)?;
                 let hash = hex_digest(raw.as_bytes());
                 let dir = cache();
-                std::fs::create_dir_all(&dir).map_err(|_| "Папка правил недоступна")?;
+                std::fs::create_dir_all(&dir).map_err(|_| tr("Папка правил недоступна"))?;
                 let mut temp =
-                    tempfile::NamedTempFile::new_in(&dir).map_err(|_| "Ошибка записи")?;
+                    tempfile::NamedTempFile::new_in(&dir).map_err(|_| tr("Ошибка записи"))?;
                 temp.write_all(raw.as_bytes())
-                    .map_err(|_| "Ошибка записи")?;
+                    .map_err(|_| tr("Ошибка записи"))?;
                 temp.persist(dir.join(&hash))
-                    .map_err(|_| "Ошибка сохранения правил")?;
+                    .map_err(|_| tr("Ошибка сохранения правил"))?;
                 hash
             }
             _ => return Err(err),
@@ -160,7 +167,7 @@ fn load(r: &Rule) -> Result<Set, String> {
     if matches!(r.kind.as_str(), "ip" | "domain") {
         return parse(&r.kind, &r.key);
     }
-    let err = "Набор правил недоступен. Пересохраните правила.";
+    let err = tr("Набор правил недоступен. Пересохраните правила.");
     if r.hash.len() != 64 || !r.hash.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(err.into());
     }
@@ -232,7 +239,7 @@ pub fn attach(cfg: &mut Value, core: &CoreConfig) -> Result<(), String> {
 pub fn preview(core: &CoreConfig, name: &str) -> Result<String, String> {
     let mode = core.traffic.mode;
     if mode == TrafficMode::Apps {
-        return Ok("Маршрут определяется приложением, а не только сайтом.".into());
+        return Ok(tr("Маршрут определяется приложением, а не только сайтом.").into());
     }
     let domain_match = |s: &str| suffix(name, s.trim());
     if core.enable_adblock
@@ -240,13 +247,13 @@ pub fn preview(core: &CoreConfig, name: &str) -> Result<String, String> {
             .split_whitespace()
             .any(domain_match)
     {
-        return Ok("Блокировка · локальный DNS".into());
+        return Ok(tr("Блокировка · локальный DNS").into());
     }
     if mode == TrafficMode::Sites {
         return Ok(if core.traffic.sites.iter().any(|d| domain_match(d)) {
-            "VPN · выбранный сайт"
+            tr("VPN · выбранный сайт")
         } else {
-            "Напрямую · вне списка"
+            tr("Напрямую · вне списка")
         }
         .into());
     }
@@ -254,11 +261,11 @@ pub fn preview(core: &CoreConfig, name: &str) -> Result<String, String> {
     if core.custom_rules.iter().any(|r| r.kind.ends_with("ip")) {
         ips = (name, 443)
             .to_socket_addrs()
-            .map_err(|_| "Не удалось получить IP через DNS")?
+            .map_err(|_| tr("Не удалось получить IP через DNS"))?
             .map(|a| a.ip())
             .collect();
         if ips.is_empty() {
-            return Err("Нет IP для GeoIP".into());
+            return Err(tr("Нет IP для GeoIP").into());
         }
     }
     let sets = core
@@ -278,9 +285,9 @@ pub fn preview(core: &CoreConfig, name: &str) -> Result<String, String> {
             .filter(|s| !s.is_empty())
             .any(domain_match)
         {
-            "Напрямую · исключение".into()
+            tr("Напрямую · исключение").into()
         } else {
-            "VPN · по умолчанию".to_string()
+            tr("VPN · по умолчанию").to_string()
         };
         for (r, set) in core.custom_rules.iter().zip(&sets) {
             if set.exact.iter().any(|s| s == name)
@@ -290,8 +297,8 @@ pub fn preview(core: &CoreConfig, name: &str) -> Result<String, String> {
                 result = format!(
                     "{} · {}:{}",
                     match r.action.as_str() {
-                        "direct" => "Напрямую",
-                        "block" => "Блокировка",
+                        "direct" => tr("Напрямую"),
+                        "block" => tr("Блокировка"),
                         _ => "VPN",
                     },
                     r.kind,
@@ -307,7 +314,7 @@ pub fn preview(core: &CoreConfig, name: &str) -> Result<String, String> {
                     v.is_loopback() || v.is_unique_local() || v.is_unicast_link_local()
                 }
             } {
-                result = "Напрямую · локальная сеть".into()
+                result = tr("Напрямую · локальная сеть").into()
             }
             result = format!("{addr} → {result}");
         }

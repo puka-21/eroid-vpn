@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::types::{Node, NodeType};
 use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE},
@@ -310,7 +311,7 @@ pub fn valid_hwid(value: &str) -> bool {
 }
 
 fn subscription_request(input: &str, hwid: &str) -> Result<ureq::Request, String> {
-    let url = Url::parse(input).map_err(|_| "Проверьте ссылку")?;
+    let url = Url::parse(input).map_err(|_| tr("Проверьте ссылку"))?;
     if url.scheme() != "https"
         || !url.has_host()
         || !url.username().is_empty()
@@ -319,7 +320,9 @@ fn subscription_request(input: &str, hwid: &str) -> Result<ureq::Request, String
         || input.chars().any(|c| c.is_whitespace() || c.is_control())
         || !valid_hwid(hwid)
     {
-        return Err("Нужна HTTPS-подписка без логина и пароля в адресе и корректный HWID.".into());
+        return Err(
+            tr("Нужна HTTPS-подписка без логина и пароля в адресе и корректный HWID.").into(),
+        );
     }
     let req = ureq::AgentBuilder::new()
         .redirects(0)
@@ -336,13 +339,13 @@ fn subscription_request(input: &str, hwid: &str) -> Result<ureq::Request, String
 
 pub fn fetch_and_parse_subscription(input: &str, hwid: &str) -> Result<SubscriptionResult, String> {
     if input.len() > 2_097_152 {
-        return Err("Подписка превышает 2 МиБ".into());
+        return Err(tr("Подписка превышает 2 МиБ").into());
     }
     let mut result = parse_subscription(input, hwid)?;
     result.nodes.retain(crate::generator::supported_node);
     result.nodes.truncate(512);
     if result.nodes.is_empty() {
-        return Err("Нет защищённых серверов. Для VLESS требуется TLS или Reality.".into());
+        return Err(tr("Нет защищённых серверов. Для VLESS требуется TLS или Reality.").into());
     }
     Ok(result)
 }
@@ -357,13 +360,16 @@ fn parse_subscription(input: &str, hwid: &str) -> Result<SubscriptionResult, Str
         let resp = subscription_request(input, hwid)?
             .call()
             .map_err(|e| match e {
-                ureq::Error::Status(code, _) => format!("Провайдер вернул HTTP {code}"),
-                _ => "Не удалось загрузить подписку по HTTPS".to_owned(),
+                ureq::Error::Status(code, _) => {
+                    crate::i18n::message("Провайдер вернул HTTP {0}", &[format!("{}", code)])
+                }
+                _ => tr("Не удалось загрузить подписку по HTTPS").to_owned(),
             })?;
         if !(200..300).contains(&resp.status()) {
-            return Err(
-                "Перенаправление запрещено. Используйте конечный HTTPS-адрес подписки.".into(),
-            );
+            return Err(tr(
+                "Перенаправление запрещено. Используйте конечный HTTPS-адрес подписки.",
+            )
+            .into());
         }
         quota = resp
             .header("subscription-userinfo")
@@ -388,9 +394,9 @@ fn parse_subscription(input: &str, hwid: &str) -> Result<SubscriptionResult, Str
         resp.into_reader()
             .take(2_097_153)
             .read_to_string(&mut data)
-            .map_err(|_| "Ошибка чтения подписки")?;
+            .map_err(|_| tr("Ошибка чтения подписки"))?;
         if data.len() > 2_097_152 {
-            return Err("Подписка превышает 2 МиБ".into());
+            return Err(tr("Подписка превышает 2 МиБ").into());
         }
         data
     } else {
@@ -564,11 +570,14 @@ fn parse_subscription(input: &str, hwid: &str) -> Result<SubscriptionResult, Str
 
     if nodes.is_empty() {
         if max_devices_reached {
-            Err("Провайдер сообщил о лимите устройств. Обратитесь к нему для уточнения.".to_owned())
+            Err(
+                tr("Провайдер сообщил о лимите устройств. Обратитесь к нему для уточнения.")
+                    .to_owned(),
+            )
         } else if text_to_parse.contains("Приложение не подходит") {
-            Err("Провайдер не поддерживает этот клиент.".to_string())
+            Err(tr("Провайдер не поддерживает этот клиент.").to_string())
         } else {
-            Err("Сервер не вернул доступных узлов для подключения. Проверьте правильность ссылки на подписку.".to_string())
+            Err(tr("Сервер не вернул доступных узлов для подключения. Проверьте правильность ссылки на подписку.").to_string())
         }
     } else {
         Ok(SubscriptionResult {

@@ -1,4 +1,6 @@
 package com.eroid.vpn.ui
+import com.eroid.vpn.tr
+import com.eroid.vpn.Languages
 
 import android.net.Uri
 import androidx.compose.foundation.*
@@ -26,7 +28,7 @@ import com.eroid.vpn.model.*
 import com.eroid.vpn.ui.theme.LocalThemeColors
 
 private fun SubscriptionProfile.label(index: Int) =
-    "${index+1} · ${Uri.parse(url).host ?: "Локальный профиль"}"
+    "${index+1} · ${Uri.parse(url).host ?: tr("Локальный профиль")}"
 
 @Composable
 internal fun Action(label: String, enabled: Boolean = true, color: Color = LocalThemeColors.current.primary, click: () -> Unit) {
@@ -69,59 +71,59 @@ fun Subscriptions(profiles: List<SubscriptionProfile>, errors: Map<String,String
     LazyColumn(Modifier.fillMaxSize(),contentPadding = PaddingValues(vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Heading("Подписки")
+            Heading(tr("Подписки"))
             if (profiles.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Action(if (loading) "Загрузка…" else "Обновить все", !busy) { refresh(profiles.map { it.url }) }
-                Action("Серверы (${profiles.sumOf { it.servers.size }})") { servers(null) }
+                Action(if (loading) tr("Загрузка…") else tr("Обновить все"), !busy) { refresh(profiles.map { it.url }) }
+                Action(tr("Серверы ({0})", profiles.sumOf { it.servers.size })) { servers(null) }
             }
         }
         item {
             Panel {
-                Text("Добавить подписки", fontWeight = FontWeight.Bold)
-                Text("HTTPS-подписки и ссылки по одной на строку. Hysteria 2, VLESS, VMess, TUIC, Shadowsocks и другие протоколы.",color = c.secondaryText,fontSize = 14.sp)
+                Text(tr("Добавить подписки"), fontWeight = FontWeight.Bold)
+                Text(tr("HTTPS-подписки и ссылки по одной на строку. Hysteria 2, VLESS, VMess, TUIC, Shadowsocks и другие протоколы."),color = c.secondaryText,fontSize = 14.sp)
                 QrActions(scan, scanned) { link ->
                     input = (input.lines() + link).map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")
                 }
                 OutlinedTextField(input, {input = it}, Modifier.fillMaxWidth(), minLines = 3, maxLines = 6,
                     placeholder = { Text("https://…\nhttps://…") }, isError = invalid, shape = RoundedCornerShape(10.dp))
-                if (invalid) Text("Проверьте ссылки. До 256 ссылок HTTPS или поддерживаемых профилей.",color = c.pingBad,fontSize = 13.sp)
-                Action("Добавить", !busy && links.isNotEmpty() && !invalid) { add(links); input = "" }
+                if (invalid) Text(tr("Проверьте ссылки. До 256 ссылок HTTPS или поддерживаемых профилей."),color = c.pingBad,fontSize = 13.sp)
+                Action(tr("Добавить"), !busy && links.isNotEmpty() && !invalid) { add(links); input = "" }
             }
         }
         itemsIndexed(profiles) { i, source ->
             Panel {
                 Text(source.label(i),fontWeight = FontWeight.Bold)
                 if (source.url.startsWith("https://")) {
-                    Text("HWID нужен только для привязки у провайдера. Если заполнить поле, значение уйдёт в заголовке X-HWID при обновлении этой подписки. Пустое поле отключает отправку.",
+                    Text(tr("HWID нужен только для привязки у провайдера. Если заполнить поле, значение уйдёт в заголовке X-HWID при обновлении этой подписки. Пустое поле отключает отправку."),
                         color = c.secondaryText, fontSize = 13.sp)
                     OutlinedTextField(source.hwid.orEmpty(), { value ->
                         if (com.eroid.vpn.core.validHwid(value)) setHwid(source, value)
                     }, Modifier.fillMaxWidth(), enabled = !busy, singleLine = true,
-                        label = { Text("HWID для этой подписки") },
+                        label = { Text(tr("HWID для этой подписки")) },
                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
-                    if (!source.hwid.isNullOrEmpty()) Action("Отключить отправку HWID", !busy) { setHwid(source, "") }
+                    if (!source.hwid.isNullOrEmpty()) Action(tr("Отключить отправку HWID"), !busy) { setHwid(source, "") }
                 }
                 source.usage?.let { Text(it.label(),fontSize=13.sp,color=c.primary) }
                 errors[source.url]?.let { msg ->
                     Text(msg,color = c.pingBad,fontSize = 13.sp)
-                    if (source.servers.isNotEmpty()) Text("Сохранены прежние серверы",fontSize = 13.sp,color = c.secondaryText)
+                    if (source.servers.isNotEmpty()) Text(tr("Сохранены прежние серверы"),fontSize = 13.sp,color = c.secondaryText)
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Action("Серверы (${source.servers.size})",source.servers.isNotEmpty()) { servers(source.url) }
+                    Action(tr("Серверы ({0})", source.servers.size),source.servers.isNotEmpty()) { servers(source.url) }
                     if (source.url.isNotBlank()) {
-                        Action("Обновить",!busy) { refresh(listOf(source.url)) }
-                        Action("Копировать") { copy(source.url) }
+                        Action(tr("Обновить"),!busy) { refresh(listOf(source.url)) }
+                        Action(tr("Копировать")) { copy(source.url) }
                     }
-                    Action("Удалить",!busy,c.pingBad) { deleting = source }
+                    Action(tr("Удалить"),!busy,c.pingBad) { deleting = source }
                 }
             }
         }
     }
     deleting?.let { profile ->
-        AlertDialog(onDismissRequest = { deleting = null },title = {Text("Удалить подписку?")},
-            text = {Text("Её серверы исчезнут из списка на этом устройстве.")},
-            confirmButton = {TextButton({ remove(profile); deleting = null }) {Text("Удалить",color = c.pingBad)}},
-            dismissButton = {TextButton({deleting = null}) {Text("Отмена")}})
+        AlertDialog(onDismissRequest = { deleting = null },title = {Text(tr("Удалить подписку?"))},
+            text = {Text(tr("Её серверы исчезнут из списка на этом устройстве."))},
+            confirmButton = {TextButton({ remove(profile); deleting = null }) {Text(tr("Удалить"),color = c.pingBad)}},
+            dismissButton = {TextButton({deleting = null}) {Text(tr("Отмена"))}})
     }
 }
 
@@ -157,30 +159,30 @@ fun ServerList(profiles: List<SubscriptionProfile>, current: Int, filter: String
     }
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(vertical=14.dp),verticalArrangement=Arrangement.spacedBy(9.dp)) {
         item { Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            Heading("Серверы · ${visible.size}")
+            Heading(tr("Серверы · {0}", visible.size))
             if (profiles.none { it.servers.isNotEmpty() }) {
-                LinkRow(Icons.Outlined.Link,"Подписки","Добавить или обновить серверы",add)
+                LinkRow(Icons.Outlined.Link,tr("Подписки"),tr("Добавить или обновить серверы"),add)
             } else {
                 SpeedControls(current,profiles.sumOf { it.servers.size },busy)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Action(if (pinging) "Замер…" else "Пинг через VPN",!busy,click = ping)
-                    Action("Обновить все",!busy,click = refresh)
+                    Action(if (pinging) tr("Замер…") else tr("Пинг через VPN"),!busy,click = ping)
+                    Action(tr("Обновить все"),!busy,click = refresh)
                 }
-                Toggle("Лучший пинг при подключении",settings.autoBest) { save(settings.copy(autoBest=it)) }
-                if(settings.autoBest) Text("Сначала пинг через VPN за 10 минут, затем проверка TCP или замер скорости UDP.",fontSize=13.sp,color=c.textMuted)
+                Toggle(tr("Лучший пинг при подключении"),settings.autoBest) { save(settings.copy(autoBest=it)) }
+                if(settings.autoBest) Text(tr("Сначала пинг через VPN за 10 минут, затем проверка TCP или замер скорости UDP."),fontSize=13.sp,color=c.textMuted)
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    val choices=listOf("Порядок подписки","По имени","По пингу","Избранные сверху","По скорости")
+                    val choices=listOf(tr("Порядок подписки"),tr("По имени"),tr("По пингу"),tr("Избранные сверху"),tr("По скорости"))
                     Box(Modifier.weight(1f)){ Choice(choices.getOrElse(settings.sorting){choices.first()},choices){save(settings.copy(sorting=it))} }
-                    Action(if(stars)"Все" else "★ Избранное") {stars=!stars}
+                    Action(if(stars)tr("Все") else tr("★ Избранное")) {stars=!stars}
                 }
                 if(profiles.size>1) {
-                    val labels = listOf("Все подписки") + profiles.mapIndexed { i, p -> p.label(i) }
+                    val labels = listOf(tr("Все подписки")) + profiles.mapIndexed { i, p -> p.label(i) }
                     Choice(labels[profiles.indexOfFirst {it.url==filter}+1],labels) { onFilter(profiles.getOrNull(it-1)?.url) }
                 }
                 OutlinedTextField(search,{ search = it },Modifier.fillMaxWidth(),singleLine = true,
-                    placeholder = { Text("Поиск по названию или протоколу",fontSize = 14.sp) },
+                    placeholder = { Text(tr("Поиск по названию или протоколу"),fontSize = 14.sp) },
                     leadingIcon = { Icon(Icons.Outlined.Search,null) }, shape = RoundedCornerShape(10.dp))
-                if (visible.isEmpty()) Text("Ничего не найдено",color = c.textMuted)
+                if (visible.isEmpty()) Text(tr("Ничего не найдено"),color = c.textMuted)
             }
         } }
         items(visible,key = { it.first }) { (i, source, node) ->
@@ -193,17 +195,17 @@ fun ServerList(profiles: List<SubscriptionProfile>, current: Int, filter: String
                         val (code,label) = serverLabel(node.name)
                         Text((if (code.isEmpty()) "" else flag(code)+"  ")+label,fontSize = 15.sp,fontWeight = FontWeight.Bold,maxLines = 2,
                             overflow = TextOverflow.Ellipsis,color = if (chosen) c.primary else c.primaryText)
-                        Text(node.protocol + if (profiles.size>1) "  ·  Подписка ${source+1}" else "",color = c.secondaryText,fontSize = 13.sp)
+                        Text(node.protocol + if (profiles.size>1) tr("  ·  Подписка {0}", source+1) else "",color = c.secondaryText,fontSize = 13.sp)
                     }
                     val key=remember(node){node.key()}
                     val favorite=key in favorites
                     val ms = node.pingMs
                     Column(horizontalAlignment=Alignment.End) {
-                        scores[key]?.let { Text(if (it<0) "Сбой" else "%.1f Мбит/с".format(it),fontSize=12.sp,color=if(it<0)c.pingBad else c.primary) }
-                        Text(ms?.let { if(it<0)"Сбой" else "$it мс" } ?: if(node.udpOnly)"UDP" else "—",color = when { ms == null -> c.textMuted; ms<0->c.pingBad; ms < 120 -> c.pingGood; else -> c.pingMedium })
+                        scores[key]?.let { Text(if (it<0) tr("Сбой") else tr("%.1f Мбит/с").format(it),fontSize=12.sp,color=if(it<0)c.pingBad else c.primary) }
+                        Text(ms?.let { if(it<0)tr("Сбой") else tr("{0} мс", it) } ?: if(node.udpOnly)"UDP" else "—",color = when { ms == null -> c.textMuted; ms<0->c.pingBad; ms < 120 -> c.pingGood; else -> c.pingMedium })
                     }
                     IconButton({save(settings.copy(favorites=if(favorite)settings.favorites-key else settings.favorites+key))},Modifier.size(42.dp)) {
-                        Icon(if(favorite) Icons.Outlined.Star else Icons.Outlined.StarBorder, "Избранное",tint=if(favorite)c.primary else c.textMuted)
+                        Icon(if(favorite) Icons.Outlined.Star else Icons.Outlined.StarBorder, tr("Избранное"),tint=if(favorite)c.primary else c.textMuted)
                     }
                 }
             }
@@ -223,10 +225,10 @@ fun SettingsPanel(settings: AppSettings, save: (AppSettings) -> Unit, navigate: 
     busy: Boolean, restore: (com.eroid.vpn.core.SettingsTransfer) -> Unit) {
     val c = LocalThemeColors.current
     PageColumn {
-        Heading("Настройки")
+        Heading(tr("Настройки"))
         var section by rememberSaveable { mutableIntStateOf(0) }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            listOf("Общие","Сеть","Данные").forEachIndexed { index,label ->
+            listOf(tr("Общие"),tr("Сеть"),tr("Данные")).forEachIndexed { index,label ->
                 val selected = index==section
                 Surface(onClick={section=index},modifier=Modifier.weight(1f),shape=RoundedCornerShape(10.dp),
                     border=BorderStroke(1.dp,if(selected)c.primary else c.border),
@@ -238,9 +240,15 @@ fun SettingsPanel(settings: AppSettings, save: (AppSettings) -> Unit, navigate: 
             }
         }
         if(section==0){
-        LinkRow(Icons.Outlined.Link,"Подписки","Ссылки и список серверов") { navigate(Page.Subscriptions) }
+        LinkRow(Icons.Outlined.Link,tr("Подписки"),tr("Ссылки и список серверов")) { navigate(Page.Subscriptions) }
         Panel {
-            Text("Тема оформления",fontWeight = FontWeight.Bold)
+            val context=androidx.compose.ui.platform.LocalContext.current
+            val languages=listOf(tr("Как в системе"),"Русский","English")
+            Text(tr("Язык"),fontWeight=FontWeight.Bold)
+            Choice(languages[Languages.choices.indexOf(Languages.choice)],languages){i->
+                Languages.select(context,Languages.choices[i])
+            }
+            Text(tr("Тема оформления"),fontWeight = FontWeight.Bold)
             Choice(settings.theme.displayName,AppTheme.entries.map { it.displayName }) { save(settings.copy(theme = AppTheme.entries[it])) }
         }
         }
@@ -249,14 +257,14 @@ fun SettingsPanel(settings: AppSettings, save: (AppSettings) -> Unit, navigate: 
         if(section==2){
         Convenience(settings, busy, restore)
         Panel {
-            Text("Конфиденциальность",fontWeight = FontWeight.Bold)
-            Text("EROID не читает Android ID и модель телефона. HWID можно указать отдельно в карточке HTTPS-подписки. В экспорт он не входит.",fontSize = 14.sp,color = c.secondaryText)
+            Text(tr("Конфиденциальность"),fontWeight = FontWeight.Bold)
+            Text(tr("EROID не читает Android ID и модель телефона. HWID можно указать отдельно в карточке HTTPS-подписки. В экспорт он не входит."),fontSize = 14.sp,color = c.secondaryText)
         }
          }else if(section==1){
-        LinkRow(Icons.AutoMirrored.Outlined.AltRoute,"Приложения и сайты",settings.core.traffic.summary) { navigate(Page.Traffic) }
-        LinkRow(Icons.Outlined.VerifiedUser,"Маршрутизация и защита","GeoSite, GeoIP, блокировка и DNS") { navigate(Page.Protection) }
+        LinkRow(Icons.AutoMirrored.Outlined.AltRoute,tr("Приложения и сайты"),settings.core.traffic.summary) { navigate(Page.Traffic) }
+        LinkRow(Icons.Outlined.VerifiedUser,tr("Маршрутизация и защита"),tr("GeoSite, GeoIP, блокировка и DNS")) { navigate(Page.Protection) }
         }
-        LinkRow(Icons.AutoMirrored.Outlined.ReceiptLong,"Журнал","События sing-box") { navigate(Page.Logs) }
+        LinkRow(Icons.AutoMirrored.Outlined.ReceiptLong,tr("Журнал"),tr("События sing-box")) { navigate(Page.Logs) }
     }
 }
 
@@ -271,19 +279,19 @@ internal fun Toggle(label: String, checked: Boolean, change: (Boolean) -> Unit) 
 @Composable
 fun Protection(core: CoreConfig, trafficPage:()->Unit, save: (CoreConfig) -> Unit) {
     PageColumn {
-        Heading("Маршрутизация")
-        LinkRow(Icons.AutoMirrored.Outlined.AltRoute,"Приложения и сайты",core.traffic.summary,trafficPage)
+        Heading(tr("Маршрутизация"))
+        LinkRow(Icons.AutoMirrored.Outlined.AltRoute,tr("Приложения и сайты"),core.traffic.summary,trafficPage)
         RulesPanel(core){save(core.copy(rules=it,customBypassDomains=emptyList()))}
         Panel {
-            Text("Защита соединения",fontWeight=FontWeight.Bold)
-            Toggle("Блокировать рекламу и трекеры через DNS",core.enableAdBlock) {save(core.copy(enableAdBlock=it))}
-            if (core.traffic.mode != TrafficMode.SITES) Toggle("Блокировка QUIC (HTTP/3)",core.blockQuic) {save(core.copy(blockQuic = it))}
-            Text("Изменения применятся при следующем подключении.", fontSize = 13.sp,color = LocalThemeColors.current.secondaryText)
+            Text(tr("Защита соединения"),fontWeight=FontWeight.Bold)
+            Toggle(tr("Блокировать рекламу и трекеры через DNS"),core.enableAdBlock) {save(core.copy(enableAdBlock=it))}
+            if (core.traffic.mode != TrafficMode.SITES) Toggle(tr("Блокировка QUIC (HTTP/3)"),core.blockQuic) {save(core.copy(blockQuic = it))}
+            Text(tr("Изменения применятся при следующем подключении."), fontSize = 13.sp,color = LocalThemeColors.current.secondaryText)
         }
         Panel {
-            Text("Параметры sing-box",fontWeight = FontWeight.Bold)
-            Text("Стек TUN   ·   ${core.stack.uppercase()}")
-            Text("Отпечаток uTLS   ·   ${core.utlsFingerprint}")
+            Text(tr("Параметры sing-box"),fontWeight = FontWeight.Bold)
+            Text(tr("Стек TUN   ·   {0}", core.stack.uppercase()))
+            Text(tr("Отпечаток uTLS   ·   {0}", core.utlsFingerprint))
             Text("MTU   ·   ${core.mtu}")
         }
     }
@@ -293,12 +301,12 @@ fun Protection(core: CoreConfig, trafficPage:()->Unit, save: (CoreConfig) -> Uni
 fun LogPanel(logs: List<String>, clear: () -> Unit, copy: () -> Unit) {
     val c = LocalThemeColors.current
     Column(Modifier.fillMaxSize().padding(vertical = 16.dp),verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Heading("Журнал sing-box")
+        Heading(tr("Журнал sing-box"))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Action("Копировать",logs.isNotEmpty(),click = copy)
-            Action("Очистить",logs.isNotEmpty(),click = clear)
+            Action(tr("Копировать"),logs.isNotEmpty(),click = copy)
+            Action(tr("Очистить"),logs.isNotEmpty(),click = clear)
         }
-        if (logs.isEmpty()) Text("Здесь появятся события подключения.",color = c.textMuted)
+        if (logs.isEmpty()) Text(tr("Здесь появятся события подключения."),color = c.textMuted)
         LazyColumn(Modifier.fillMaxWidth().weight(1f),verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(logs) { Text(it,fontFamily = FontFamily.Monospace,fontSize = 12.sp,lineHeight = 16.sp,
                 color = if (it.contains("error",true)) c.pingBad else c.secondaryText) }

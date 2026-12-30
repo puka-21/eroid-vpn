@@ -1,4 +1,5 @@
 package com.eroid.vpn.core
+import com.eroid.vpn.tr
 
 import okio.ByteString.Companion.decodeBase64
 import com.eroid.vpn.model.*
@@ -33,11 +34,11 @@ class SubscriptionFetcher() {
     }
 
     suspend fun fetch(url: String, customHwid: String? = null): FetchResult = withContext(Dispatchers.IO) {
-        if (url.isBlank()) return@withContext FetchResult.Error("Добавьте ссылку на подписку.")
+        if (url.isBlank()) return@withContext FetchResult.Error(tr("Добавьте ссылку на подписку."))
         try {
             if (!url.startsWith("https://")) {
                 val nodes = parseNodes(url)
-                return@withContext if (nodes.isEmpty()) FetchResult.Error("Некорректная ссылка на сервер.")
+                return@withContext if (nodes.isEmpty()) FetchResult.Error(tr("Некорректная ссылка на сервер."))
                 else FetchResult.Success(nodes, "", false, false)
             }
             client.newCall(request(url, customHwid)).execute().use { response ->
@@ -50,7 +51,7 @@ class SubscriptionFetcher() {
                 val announceHeader = response.header("Announce")
 
                 val source = requireNotNull(response.body).source()
-                if (source.request(2_097_153L)) return@withContext FetchResult.Error("Подписка превышает 2 МиБ")
+                if (source.request(2_097_153L)) return@withContext FetchResult.Error(tr("Подписка превышает 2 МиБ"))
                 val rawBody = source.readUtf8()
                 val trimmed = rawBody.removePrefix("\uFEFF").trim()
 
@@ -74,11 +75,11 @@ class SubscriptionFetcher() {
 
                 if (nodes.isEmpty()) {
                     if (isLimit) {
-                        return@withContext FetchResult.Error("Провайдер сообщил о лимите устройств. Обратитесь к нему для уточнения.")
+                        return@withContext FetchResult.Error(tr("Провайдер сообщил о лимите устройств. Обратитесь к нему для уточнения."))
                     } else if (textToParse.contains("Приложение не подходит")) {
-                        return@withContext FetchResult.Error("Провайдер не поддерживает этот клиент.")
+                        return@withContext FetchResult.Error(tr("Провайдер не поддерживает этот клиент."))
                     } else {
-                        return@withContext FetchResult.Error("Сервер не вернул доступных узлов для подключения.")
+                        return@withContext FetchResult.Error(tr("Сервер не вернул доступных узлов для подключения."))
                     }
                 }
 
@@ -94,9 +95,9 @@ class SubscriptionFetcher() {
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: IllegalArgumentException) {
-            FetchResult.Error("Проверьте ссылку на подписку. Она должна начинаться с https:// без логина и пароля.")
+            FetchResult.Error(tr("Проверьте ссылку на подписку. Она должна начинаться с https:// без логина и пароля."))
         } catch (_: Exception) {
-            FetchResult.Error("Не удалось загрузить подписку. Проверьте сеть и повторите попытку.")
+            FetchResult.Error(tr("Не удалось загрузить подписку. Проверьте сеть и повторите попытку."))
         }
     }
 

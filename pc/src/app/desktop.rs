@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::tr;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     cell::Cell,
@@ -69,11 +70,11 @@ fn notify(
         let tip = wide(if let Some(ref s) = speed {
             s
         } else if blocked {
-            "EROID VPN · Трафик заблокирован"
+            tr("EROID VPN · Трафик заблокирован")
         } else if running {
-            "EROID VPN · Подключено"
+            tr("EROID VPN · Подключено")
         } else {
-            "EROID VPN · Отключено"
+            tr("EROID VPN · Отключено")
         });
         data.szTip[..tip.len()].copy_from_slice(&tip);
         let mut pixels = [0u8; 32 * 32 * 4];
@@ -150,22 +151,22 @@ unsafe fn menu(hwnd: HWND, running: bool, blocked: bool) -> u32 {
     if popup.is_null() {
         return 0;
     }
-    AppendMenuW(popup, MF_STRING, 1, wide("Открыть EROID VPN").as_ptr());
+    AppendMenuW(popup, MF_STRING, 1, wide(tr("Открыть EROID VPN")).as_ptr());
     AppendMenuW(
         popup,
         MF_STRING,
         2,
         wide(if blocked {
-            "Снять блокировку"
+            tr("Снять блокировку")
         } else if running {
-            "Отключить"
+            tr("Отключить")
         } else {
-            "Подключить"
+            tr("Подключить")
         })
         .as_ptr(),
     );
     AppendMenuW(popup, MF_SEPARATOR, 0, null());
-    AppendMenuW(popup, MF_STRING, 3, wide("Выйти").as_ptr());
+    AppendMenuW(popup, MF_STRING, 3, wide(tr("Выйти")).as_ptr());
     let mut p: POINT = std::mem::zeroed();
     GetCursorPos(&mut p);
     SetForegroundWindow(hwnd);
@@ -353,7 +354,7 @@ impl Desktop {
                 SetTimer(hwnd, TRAY_TIMER, 2000, None);
                 if settings.hotkeys && !set_keys(hwnd, true) {
                     warning = Some(
-                        "Сочетание клавиш занято. Отключите и включите горячие клавиши ещё раз."
+                        tr("Сочетание клавиш занято. Отключите и включите горячие клавиши ещё раз.")
                             .into(),
                     );
                 }
@@ -370,6 +371,17 @@ impl Desktop {
             focused: false,
             hide_at_start: std::env::args_os().any(|s| s == "--tray"),
             warning,
+        }
+    }
+    pub fn refresh_language(&self) {
+        if self.state.tray.get() {
+            notify(
+                self.hwnd as HWND,
+                NIM_MODIFY,
+                self.state.running.get(),
+                self.state.blocked.get(),
+                self.state.meter.get(),
+            );
         }
     }
     pub fn sync_minimize(&self, enabled: bool) {
@@ -415,27 +427,27 @@ impl Desktop {
         let mut save = false;
         panel(c,18.).show(ui,|ui|{
             ui.set_width(ui.available_width());
-            ui.label(title("Быстрый доступ",16.));
-            if !self.state.tray.get(){ui.colored_label(c.warning,"Значок в трее недоступен.");return;}
+            ui.label(title(tr("Быстрый доступ"),16.));
+            if !self.state.tray.get(){ui.colored_label(c.warning,tr("Значок в трее недоступен."));return;}
             let mut show=!settings.options.hide_meter;
-            if ui.checkbox(&mut show,"Скорость на значке панели задач").changed(){settings.options.hide_meter=!show;save=true;}
-            ui.small("TUN · сверху приём, снизу отправка. K — КиБ/с, M — МиБ/с. Точные значения видны при наведении в трее.");
-            ui.small("Щелчок по значку открывает мини-панель, правая кнопка — меню.");
-            if ui.checkbox(&mut settings.minimize_to_tray,"При сворачивании скрывать окно в трей").changed(){
+            if ui.checkbox(&mut show,tr("Скорость на значке панели задач")).changed(){settings.options.hide_meter=!show;save=true;}
+            ui.small(tr("TUN · сверху приём, снизу отправка. K — КиБ/с, M — МиБ/с. Точные значения видны при наведении в трее."));
+            ui.small(tr("Щелчок по значку открывает мини-панель, правая кнопка — меню."));
+            if ui.checkbox(&mut settings.minimize_to_tray,tr("При сворачивании скрывать окно в трей")).changed(){
                 self.state.minimize.set(settings.minimize_to_tray);save=true;
             }
-            if ui.checkbox(&mut self.launch,"Запускать в трее при входе в Windows").changed(){
+            if ui.checkbox(&mut self.launch,tr("Запускать в трее при входе в Windows")).changed(){
                 if let Err(e)=autostart(self.launch){self.launch=!self.launch;self.warning=Some(e);}
             }
-            ui.label(RichText::new("При запуске Windows может запросить права администратора.").size(13.).color(c.text_secondary));
-            if ui.checkbox(&mut settings.hotkeys,"Глобальные горячие клавиши").changed(){
+            ui.label(RichText::new(tr("При запуске Windows может запросить права администратора.")).size(13.).color(c.text_secondary));
+            if ui.checkbox(&mut settings.hotkeys,tr("Глобальные горячие клавиши")).changed(){
                 if set_keys(self.hwnd as HWND,settings.hotkeys){self.warning=None;}
-                else{settings.hotkeys=false;self.warning=Some("Сочетание уже используется другой программой.".into());}
+                else{settings.hotkeys=false;self.warning=Some(tr("Сочетание уже используется другой программой.").into());}
                 save=true;
             }
-            ui.label(RichText::new("Ctrl + Alt + F9    Включить или отключить VPN\nCtrl + Alt + F10   Показать окно").color(c.text_secondary));
+            ui.label(RichText::new(tr("Ctrl + Alt + F9    Включить или отключить VPN\nCtrl + Alt + F10   Показать окно")).color(c.text_secondary));
             if let Some(msg)=&self.warning{ui.colored_label(c.warning,msg);}
-            if ui.button("Свернуть в трей").clicked(){unsafe{ShowWindow(self.hwnd as HWND,SW_HIDE);}}
+            if ui.button(tr("Свернуть в трей")).clicked(){unsafe{ShowWindow(self.hwnd as HWND,SW_HIDE);}}
         });
         save
     }
@@ -507,18 +519,18 @@ impl VpnApp {
                 .nodes
                 .get(self.settings.selected_idx.unwrap_or(0))
                 .map(|n| display_name(&n.name))
-                .unwrap_or_else(|| "Добавить подписку".into())
+                .unwrap_or_else(|| tr("Добавить подписку").into())
         };
         let rates = self.session.rates;
         let state = if blocked {
-            "Блокировка"
+            tr("Блокировка")
         } else if running {
-            "Подключено"
+            tr("Подключено")
         } else {
-            "Отключено"
+            tr("Отключено")
         };
         let builder = egui::ViewportBuilder::default()
-            .with_title("EROID · Быстрый доступ")
+            .with_title(tr("EROID · Быстрый доступ"))
             .with_position(position)
             .with_inner_size([320., 240.])
             .with_decorations(false)
@@ -578,11 +590,11 @@ impl VpnApp {
                         });
                         ui.add_space(11.);
                         let action = if blocked {
-                            "Снять блокировку"
+                            tr("Снять блокировку")
                         } else if running {
-                            "Отключить"
+                            tr("Отключить")
                         } else {
-                            "Подключить"
+                            tr("Подключить")
                         };
                         toggle = ui
                             .add_sized(
@@ -595,7 +607,7 @@ impl VpnApp {
                         open = ui
                             .add_sized(
                                 [ui.available_width(), 34.],
-                                egui::Button::new("Открыть EROID VPN").rounding(11.),
+                                egui::Button::new(tr("Открыть EROID VPN")).rounding(11.),
                             )
                             .clicked();
                     });

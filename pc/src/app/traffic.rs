@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::tr;
 use crate::types::Traffic;
 use url::{Host, Url};
 use windows_sys::Win32::{
@@ -117,18 +118,18 @@ impl VpnApp {
         let traffic = &mut self.settings.core_config.traffic;
         let editor = &mut self.traffic;
         let before = traffic.clone();
-        if ui.button("‹  Маршрутизация").clicked() {
+        if ui.button(tr("‹  Маршрутизация")).clicked() {
             self.current_screen = ViewScreen::Protection;
         }
-        ui.label(title("Приложения и сайты", 21.));
+        ui.label(title(tr("Приложения и сайты"), 21.));
         panel(c, 16.).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.columns(3, |cols| {
                 let narrow = cols[0].available_width() < 150.;
                 for (i, (mode, label)) in [
-                    (TrafficMode::All, if narrow { "Всё" } else { "Весь трафик" }),
-                    (TrafficMode::Apps, "Приложения"),
-                    (TrafficMode::Sites, "Сайты"),
+                    (TrafficMode::All, if narrow { tr("Всё") } else { tr("Весь трафик") }),
+                    (TrafficMode::Apps, tr("Приложения")),
+                    (TrafficMode::Sites, tr("Сайты")),
                 ].into_iter().enumerate() {
                     let selected = mode == traffic.mode;
                     let button = egui::Button::new(title(label, if narrow { 12. } else { 15. })
@@ -143,20 +144,20 @@ impl VpnApp {
                 }
             });
             if traffic.mode==TrafficMode::Apps {
-            ui.checkbox(&mut traffic.exclude,"Всё через VPN, кроме выбранных приложений");
+            ui.checkbox(&mut traffic.exclude,tr("Всё через VPN, кроме выбранных приложений"));
         }
         let hint = match traffic.mode {
-            TrafficMode::Apps if traffic.exclude => "Отмеченные программы подключатся напрямую. Остальные — через VPN.",
-                TrafficMode::All => "Работают правила маршрутизации. Выбрать TUN или прокси можно на главной.",
-                TrafficMode::Apps => "VPN для программ с выбранными именами .exe. Остальные подключатся напрямую.",
-                TrafficMode::Sites => "VPN для выбранных доменов и их поддоменов. Остальной трафик идёт напрямую. Если браузер скрывает домен, выберите сам браузер в разделе «Приложения».",
+            TrafficMode::Apps if traffic.exclude => tr("Отмеченные программы подключатся напрямую. Остальные — через VPN."),
+                TrafficMode::All => tr("Работают правила маршрутизации. Выбрать TUN или прокси можно на главной."),
+                TrafficMode::Apps => tr("VPN для программ с выбранными именами .exe. Остальные подключатся напрямую."),
+                TrafficMode::Sites => tr("VPN для выбранных доменов и их поддоменов. Остальной трафик идёт напрямую. Если браузер скрывает домен, выберите сам браузер в разделе «Приложения»."),
             };
             ui.label(RichText::new(hint).color(c.text_secondary));
             if traffic.mode != TrafficMode::All {
-                ui.label(RichText::new("Выборочный VPN использует TUN. Для прокси выберите «Весь трафик».").size(13.).color(c.text_muted));
+                ui.label(RichText::new(tr("Выборочный VPN использует TUN. Для прокси выберите «Весь трафик».")).size(13.).color(c.text_muted));
             }
             if running && editor.active.as_ref() != Some(traffic) {
-                ui.colored_label(c.warning, "Для применения изменений переподключите VPN.");
+                ui.colored_label(c.warning, tr("Для применения изменений переподключите VPN."));
             }
         });
         if traffic.mode != TrafficMode::All {
@@ -165,9 +166,17 @@ impl VpnApp {
                 let apps = traffic.mode == TrafficMode::Apps;
                 ui.label(title(traffic.summary(), 16.));
                 let (values, input, hint) = if apps {
-                    (&mut traffic.apps, &mut editor.query, "Поиск или имя .exe")
+                    (
+                        &mut traffic.apps,
+                        &mut editor.query,
+                        tr("Поиск или имя .exe"),
+                    )
                 } else {
-                    (&mut traffic.sites, &mut editor.domain, "Домен или ссылка")
+                    (
+                        &mut traffic.sites,
+                        &mut editor.domain,
+                        tr("Домен или ссылка"),
+                    )
                 };
                 let add = ui
                     .horizontal(|ui| {
@@ -179,7 +188,7 @@ impl VpnApp {
                         if field.changed() {
                             editor.error = None;
                         }
-                        ui.button("Добавить").clicked()
+                        ui.button(tr("Добавить")).clicked()
                             || (field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
                     })
                     .inner;
@@ -189,25 +198,25 @@ impl VpnApp {
                     } else {
                         normalize_site(input)
                     } {
-                        Some(value) if values.contains(&value) => Some("Уже в списке"),
+                        Some(value) if values.contains(&value) => Some(tr("Уже в списке")),
                         Some(value) => {
                             values.push(value);
                             input.clear();
                             None
                         }
-                        None if apps => Some("Укажите имя или путь, например firefox.exe"),
-                        None => Some("Укажите домен, например example.com"),
+                        None if apps => Some(tr("Укажите имя или путь, например firefox.exe")),
+                        None => Some(tr("Укажите домен, например example.com")),
                     };
                 }
                 if let Some(err) = editor.error {
                     ui.colored_label(c.warning, err);
                 } else if values.is_empty() && !(apps && traffic.exclude) {
-                    ui.colored_label(c.warning, "Чтобы подключиться, заполните список.");
+                    ui.colored_label(c.warning, tr("Чтобы подключиться, заполните список."));
                 }
                 values.retain(|value| {
                     let keep = ui
                         .horizontal(|ui| {
-                            let remove = ui.button("Убрать").clicked();
+                            let remove = ui.button(tr("Убрать")).clicked();
                             ui.add(
                                 egui::Label::new(RichText::new(value).color(c.accent)).truncate(),
                             )
@@ -226,8 +235,8 @@ impl VpnApp {
                 if apps {
                     ui.separator();
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(title("Запущенные программы", 15.));
-                        if ui.button("Обновить").clicked() {
+                        ui.label(title(tr("Запущенные программы"), 15.));
+                        if ui.button(tr("Обновить")).clicked() {
                             editor.running = processes();
                         }
                     });
@@ -244,7 +253,7 @@ impl VpnApp {
                         }
                     }
                     if !found {
-                        ui.label("Нет совпадений. Можно добавить имя .exe вручную.");
+                        ui.label(tr("Нет совпадений. Можно добавить имя .exe вручную."));
                     }
                 }
             });

@@ -4,6 +4,7 @@ mod app;
 mod embed;
 mod generator;
 mod geo;
+mod i18n;
 mod parser;
 mod pinger;
 mod protocols;

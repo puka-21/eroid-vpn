@@ -25,12 +25,12 @@ import com.eroid.vpn.service.EroidVpnService
 import kotlinx.coroutines.*
 
 private fun VpnStatus.label() = when (this) {
-    VpnStatus.CONNECTED -> if(EroidVpnService.localProxy.value!=null)"Прокси" else "Подключено"
-    VpnStatus.DISCONNECTED -> "Подключить"
-    VpnStatus.CONNECTING -> "Подключение…"
-    VpnStatus.DISCONNECTING -> "Отключение…"
-    VpnStatus.BLOCKED -> "Снять блокировку"
-    VpnStatus.ERROR -> "Повторить"
+    VpnStatus.CONNECTED -> if(EroidVpnService.localProxy.value!=null)tr("Прокси") else tr("Подключено")
+    VpnStatus.DISCONNECTED -> tr("Подключить")
+    VpnStatus.CONNECTING -> tr("Подключение…")
+    VpnStatus.DISCONNECTING -> tr("Отключение…")
+    VpnStatus.BLOCKED -> tr("Снять блокировку")
+    VpnStatus.ERROR -> tr("Повторить")
 }
 
 private fun Context.quickIntent() = Intent(this, QuickToggleActivity::class.java)
@@ -72,8 +72,8 @@ class QuickToggleActivity : ComponentActivity() {
     private fun startSaved() {
         val settings = PreferencesManager(this).loadSettings()
         val node = settings.subscriptions.flatMap { it.servers }.getOrNull(settings.selectedNodeIndex)
-            ?: return openApp("Сначала выберите сервер в EROID VPN")
-        if (settings.core.traffic.empty) return openApp("Заполните список приложений или сайтов для VPN")
+            ?: return openApp(tr("Сначала выберите сервер в EROID VPN"))
+        if (settings.core.traffic.empty) return openApp(tr("Заполните список приложений или сайтов для VPN"))
         runCatching {
             val consent = if(settings.core.localProxy)null else VpnService.prepare(this)
             if (consent != null) permission.launch(consent) else {
@@ -84,7 +84,7 @@ class QuickToggleActivity : ComponentActivity() {
                 ContextCompat.startForegroundService(this, start)
                 finish()
             }
-        }.onFailure { openApp("Откройте EROID для подключения") }
+        }.onFailure { openApp(tr("Откройте EROID для подключения")) }
     }
 }
 
@@ -112,7 +112,7 @@ class VpnTile : TileService() {
         super.onStartListening()
         listening?.cancel()
         listening = CoroutineScope(Dispatchers.Main).launch {
-            EroidVpnService.status.collect { status ->
+            kotlinx.coroutines.flow.combine(EroidVpnService.status,Languages.revisions){ value,_->value }.collect { status ->
                 val tile = qsTile ?: return@collect
                 tile.state = when (status) {
                     VpnStatus.CONNECTED, VpnStatus.CONNECTING, VpnStatus.BLOCKED -> Tile.STATE_ACTIVE
@@ -141,8 +141,8 @@ class VpnTile : TileService() {
 
 fun Activity.addQuickControl(tile: Boolean) {
     fun message(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
-    val manual = if (tile) "Откройте шторку → Изменить → EROID VPN"
-        else "Удерживайте палец на рабочем столе → Виджеты → EROID VPN"
+    val manual = if (tile) tr("Откройте шторку → Изменить → EROID VPN")
+        else tr("Удерживайте палец на рабочем столе → Виджеты → EROID VPN")
     runCatching {
         if (tile && Build.VERSION.SDK_INT >= 33) {
             getSystemService(StatusBarManager::class.java).requestAddTileService(
@@ -150,8 +150,8 @@ fun Activity.addQuickControl(tile: Boolean) {
                 Icon.createWithResource(this, R.drawable.ic_vpn), mainExecutor
             ) { result ->
                 when (result) {
-                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> message("Кнопка добавлена")
-                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> message("Кнопка уже есть в шторке")
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> message(tr("Кнопка добавлена"))
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> message(tr("Кнопка уже есть в шторке"))
                     else -> message(manual)
                 }
             }

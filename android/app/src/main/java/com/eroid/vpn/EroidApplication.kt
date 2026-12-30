@@ -20,11 +20,17 @@ class EroidApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        Languages.initialize(this)
         // Remove obsolete packaged datasets left by earlier installs.
         listOf("geoip-ru.srs","geosite-category-ru.srs").forEach { File(filesDir,"rules/$it").delete() }
         CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
-            EroidVpnService.status.collect { state -> runCatching { VpnWidget.update(this@EroidApplication, state) } }
+            kotlinx.coroutines.flow.combine(EroidVpnService.status,Languages.revisions){ state,_->state }.collect { state -> runCatching { VpnWidget.update(this@EroidApplication, state) } }
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        Languages.refresh(this)
     }
 
     fun createNotificationChannel() {
@@ -34,7 +40,7 @@ class EroidApplication : Application() {
                 getString(R.string.channel_name),
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = getString(R.string.channel_desc)
+                description = tr("Уведомления о состоянии VPN")
                 setShowBadge(false)
             }
             val manager = getSystemService(NotificationManager::class.java)

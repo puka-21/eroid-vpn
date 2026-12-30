@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 mod guard;
 mod ports;
 pub mod probe;
@@ -92,7 +93,7 @@ fn spawn(
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|_| "Не удалось запустить ядро")?;
+        .map_err(|_| tr("Не удалось запустить ядро"))?;
     let bytes = config.to_string();
     let sent = child
         .stdin
@@ -101,7 +102,7 @@ fn spawn(
     if !sent {
         let _ = child.kill();
         let _ = child.wait();
-        return Err("Ошибка передачи настроек ядру".into());
+        return Err(tr("Ошибка передачи настроек ядру").into());
     }
     Ok(child)
 }
@@ -114,7 +115,7 @@ pub fn check(config: &serde_json::Value) -> Result<(), String> {
     {
         Ok(())
     } else {
-        Err("Ядро отклонило конфигурацию. Проверьте профиль и параметры сети.".into())
+        Err(tr("Ядро отклонило конфигурацию. Проверьте профиль и параметры сети.").into())
     }
 }
 
@@ -174,7 +175,7 @@ impl SingBoxRunner {
         let mut probe_port = 0;
         for inbound in config["inbounds"]
             .as_array()
-            .ok_or("Нет входящего соединения")?
+            .ok_or(tr("Нет входящего соединения"))?
         {
             if inbound["tag"] == "check-in" {
                 probe_port = inbound["listen_port"].as_u64().unwrap_or(0) as u16;
@@ -190,7 +191,7 @@ impl SingBoxRunner {
                 .unwrap()
                 .iter_mut()
                 .find(|i| i["tag"] == "mixed-in")
-                .ok_or("Нет входа Mixed")?;
+                .ok_or(tr("Нет входа Mixed"))?;
             mixed["listen_port"] = serde_json::json!(mixed_port);
             let child = spawn(&dir, "run", &config)?;
             let mut engine = Engine {
@@ -206,7 +207,7 @@ impl SingBoxRunner {
                         collision = true;
                         break;
                     }
-                    return Err("Ядро не запустилось. Проверьте настройки VPN и права.".into());
+                    return Err(tr("Ядро не запустилось. Проверьте настройки VPN и права.").into());
                 }
                 if ports::owned(mixed_port, engine.child.id())
                     && (probe_port == 0 || ports::owned(probe_port, engine.child.id()))
@@ -220,12 +221,13 @@ impl SingBoxRunner {
                     }
                     self.actual.set(mixed_port);
                     if preferred != mixed_port {
-                        let _ = log_tx.send(format!(
-                            "Порт {preferred} занят. На этот сеанс выбран {mixed_port}."
+                        let _ = log_tx.send(crate::i18n::message(
+                            "Порт {0} занят. На этот сеанс выбран {1}.",
+                            &[format!("{}", preferred), format!("{}", mixed_port)],
                         ));
                     }
                     *self.engine.borrow_mut() = Some(engine);
-                    let _ = log_tx.send("Ядро запущено".into());
+                    let _ = log_tx.send(tr("Ядро запущено").into());
                     return Ok(());
                 }
                 thread::sleep(std::time::Duration::from_millis(40));
@@ -234,7 +236,7 @@ impl SingBoxRunner {
                 break;
             }
         }
-        Err("Ядро не открыло локальный порт. Запуск отменён.".into())
+        Err(tr("Ядро не открыло локальный порт. Запуск отменён.").into())
     }
     pub fn stop(&self) {
         self.engine.borrow_mut().take();

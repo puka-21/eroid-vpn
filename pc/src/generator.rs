@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::types::{CoreConfig, Node, NodeType, RunMode, Traffic, TrafficMode};
 use serde_json::{json, Value};
 
@@ -295,7 +296,7 @@ pub fn generate_singbox_config(
 
 pub fn routed(s: &crate::types::AppSettings, node: &Node) -> Result<Value, String> {
     if !supported_node(node) || !valid_dns(&s.dns) || s.core_config.traffic.empty() {
-        return Err("Проверьте сервер, DNS и выбор приложений".into());
+        return Err(tr("Проверьте сервер, DNS и выбор приложений").into());
     }
     let mut cfg = generate_singbox_config(node, s.mode, s.port, &s.dns, &s.core_config);
     crate::geo::attach(&mut cfg, &s.core_config)?;
@@ -314,7 +315,8 @@ pub fn routed(s: &crate::types::AppSettings, node: &Node) -> Result<Value, Strin
                 .get(&key)
                 .filter(|n| supported_node(n))
                 .ok_or_else(|| {
-                    "Назначенный сервер исчез. Выберите его заново в разделе «Трафик».".to_owned()
+                    tr("Назначенный сервер исчез. Выберите его заново в разделе «Маршруты».")
+                        .to_owned()
                 })?;
             let tag = format!("app-{i}");
             let mut item = n.config.clone();

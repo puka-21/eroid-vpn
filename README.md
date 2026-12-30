@@ -1,18 +1,33 @@
 # EROID VPN
 
-[Скачать для Windows и Android](https://github.com/puka-21/eroid-vpn/releases/latest) · [Безопасность и данные](SECURITY.md) · [Сборка и проверка файлов](BUILD.md)
+[English](#english-quick-start) · [Скачать для Windows и Android](https://github.com/puka-21/eroid-vpn/releases/latest) · [Безопасность и данные](SECURITY.md) · [Сборка и проверка файлов](BUILD.md)
 
 EROID работает с вашей подпиской или ссылкой на сервер. Общих учётных данных в клиенте нет.
 
-| Файл версии 1.8.0 | Для каких устройств |
+| Файл версии 1.8.1 | Для каких устройств |
 | --- | --- |
-| [EXE](https://github.com/puka-21/eroid-vpn/releases/download/v1.8.0/EROID-VPN-1.8.0.exe) | Windows x64 |
-| [APK для ARM](https://github.com/puka-21/eroid-vpn/releases/download/v1.8.0/EROID-VPN-1.8.0-arm.apk) | Большинство телефонов с Android 7 и новее |
-| [Универсальный APK](https://github.com/puka-21/eroid-vpn/releases/download/v1.8.0/EROID-VPN-1.8.0.apk) | Android 7 и новее, включая x86 и x86_64 |
+| [EXE](https://github.com/puka-21/eroid-vpn/releases/download/v1.8.1/EROID-VPN-1.8.1.exe) | Windows x64 |
+| [APK для ARM](https://github.com/puka-21/eroid-vpn/releases/download/v1.8.1/EROID-VPN-1.8.1-arm.apk) | Большинство телефонов с Android 7 и новее |
+| [Универсальный APK](https://github.com/puka-21/eroid-vpn/releases/download/v1.8.1/EROID-VPN-1.8.1.apk) | Android 7 и новее, включая x86 и x86_64 |
 
 **Windows** использует самоподписанный сертификат. Система может показать предупреждение о неизвестном издателе. Перед запуском [проверьте подпись и хеши](BUILD.md).
 
-## Что изменилось в 1.8.0
+## Что изменилось в 1.8.1
+
+- **Русский и английский интерфейс** на Windows и Android. Откройте «Настройки» → «Общие» → «Язык». При выборе «Как в системе» используется русский для русскоязычной системы и английский для остальных языков. Ручной выбор сохраняется на устройстве.
+- Переведены маршруты, диагностика, меню в трее, мини-панель, уведомления и виджет. Названия серверов и сообщения провайдера сохраняются в исходном виде.
+- Исправлено расположение фильтров серверов и цветов темы в узком окне Windows. Адрес локального прокси можно скопировать на обеих платформах. Для сброса статистики требуется подтверждение.
+
+## English quick start
+
+Choose **Settings → General → Language** to switch between System default, Русский and English. On a Russian system, open **Настройки → Общие → Язык**. The app uses Russian on Russian systems and English elsewhere. The language setting stays on this device.
+
+1. Download the [Windows x64 EXE](https://github.com/puka-21/eroid-vpn/releases/download/v1.8.1/EROID-VPN-1.8.1.exe), the [ARM APK](https://github.com/puka-21/eroid-vpn/releases/download/v1.8.1/EROID-VPN-1.8.1-arm.apk) for most phones or the [universal APK](https://github.com/puka-21/eroid-vpn/releases/download/v1.8.1/EROID-VPN-1.8.1.apk). Windows uses a self-signed certificate. Check the [release signatures and hashes](BUILD.md).
+2. Open **Add subscription** and paste your own HTTPS subscription or server links, one per line. You can also import a QR code. Use a provider you trust.
+3. Choose a server on **Home**. **VPN (TUN)** routes device traffic according to your rules. **Proxy** affects apps that use the Windows system proxy or apps you configure manually on Android.
+4. Press the power button to connect or disconnect. Open **Routes** to choose apps, sites and rules. Reconnect after editing rules. **Servers → VPN latency** measures HTTPS response times through your VPN servers.
+
+## Возможности версии 1.8.0
 
 - **Aurora Glass** — стеклянная тема с полупрозрачными карточками, мягкими бликами и плавными переходами. Выберите её в «Настройки» → «Общие».
 - **Android** — кнопки «Назад» и «Вперёд» в развёрнутом уведомлении переключают сервер в текущем сеансе. Нужны разрешение на уведомления и два разных профиля серверов. При включённой защите приложения переключение заблокировано.

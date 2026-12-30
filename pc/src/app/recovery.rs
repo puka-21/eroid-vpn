@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::tr;
 use crate::{
     runner::probe::{self, Probe},
     types::Node,
@@ -111,9 +112,9 @@ impl VpnApp {
             rec.retry(now, true);
             self.error_banner = Some(
                 if self.runner.blocked() {
-                    "Ядро остановлено. Блокировка активна, повторяем подключение."
+                    tr("Ядро остановлено. Блокировка активна, повторяем подключение.")
                 } else {
-                    "Ядро остановлено. До восстановления VPN возможен прямой доступ."
+                    tr("Ядро остановлено. До восстановления VPN возможен прямой доступ.")
                 }
                 .into(),
             );
@@ -129,7 +130,7 @@ impl VpnApp {
                 if !rec.network.is_empty() {
                     let _ = self
                         .log_tx
-                        .send("Сеть изменилась. Проверяем туннель".into());
+                        .send(tr("Сеть изменилась. Проверяем туннель").into());
                     // sing-box auto_detect_interface migrates sockets. Test before restarting.
                 }
             }
@@ -147,9 +148,9 @@ impl VpnApp {
             } else {
                 rec.misses += 1;
                 rec.next = now + Duration::from_secs(4);
-                let _ = self.log_tx.send(format!(
-                    "Туннель не отвечает на проверку ({}/2)",
-                    rec.misses
+                let _ = self.log_tx.send(crate::i18n::message(
+                    "Туннель не отвечает на проверку ({0}/2)",
+                    &[format!("{}", rec.misses)],
                 ));
                 if rec.misses >= 2 {
                     rec.retry(now, true);
@@ -175,9 +176,9 @@ impl VpnApp {
                     self.error_banner = None;
                     let _ = self.log_tx.send(
                         if rec.backup() {
-                            "Включён резервный сервер"
+                            tr("Включён резервный сервер")
                         } else {
-                            "Подключение восстановлено"
+                            tr("Подключение восстановлено")
                         }
                         .into(),
                     );
@@ -185,7 +186,10 @@ impl VpnApp {
                     rec.next = now + Duration::from_secs(4);
                 }
                 Err(e) => {
-                    self.error_banner = Some(format!("{e}. Повторяем подключение."));
+                    self.error_banner = Some(crate::i18n::message(
+                        "{0}. Повторяем подключение.",
+                        &[format!("{}", e)],
+                    ));
                     rec.retry(now, true);
                 }
             }
@@ -239,14 +243,14 @@ impl Bench {
         let Some(node) = s.nodes.get(s.selected_idx.unwrap_or(0)) else {
             return;
         };
-        ui.collapsing("Скорость через VPN",|ui|{
-            ui.label("Тест загрузки через выбранный сервер. 4 МиБ с Cloudflare или GitHub на сервер. Перед замером отключите VPN.");
+        ui.collapsing(tr("Скорость через VPN"),|ui|{
+            ui.label(tr("Тест загрузки через выбранный сервер. 4 МиБ с Cloudflare или GitHub на сервер. Перед замером отключите VPN."));
             if self.busy(){
-                ui.label(format!("Проверено {} из {}",self.done,self.total));
-                if ui.button("Остановить после замера").clicked(){self.cancel.store(true,Ordering::Relaxed);}
+                ui.label(crate::i18n::message("Проверено {0} из {1}",&[format!("{}", self.done), format!("{}", self.total)]));
+                if ui.button(tr("Остановить после замера")).clicked(){self.cancel.store(true,Ordering::Relaxed);}
             }else{
-                ui.checkbox(&mut self.all,format!("Все серверы · {} МиБ",4*s.nodes.len()));
-                if ui.add_enabled(idle,egui::Button::new(if self.all{"Проверить все"}else{"Проверить выбранный"})).clicked(){
+                ui.checkbox(&mut self.all,crate::i18n::message("Все серверы · {0} МиБ",&[format!("{}", 4*s.nodes.len())]));
+                if ui.add_enabled(idle,egui::Button::new(if self.all{tr("Проверить все")}else{tr("Проверить выбранный")})).clicked(){
                     let nodes=if self.all{s.nodes.clone()}else{vec![node.clone()]};
                     self.done=0;self.total=nodes.len();
                     let (tx,rx)=channel();self.rx=Some(rx);
@@ -262,7 +266,7 @@ impl Bench {
                 egui::ScrollArea::vertical().id_source("bench-results").max_height(155.).show(ui,|ui|{
                     for item in &s.nodes {
                         if let Some(value)=self.scores.get(&item.key()){
-                            let (tint,rate)=match value{Ok(v)=>(c.accent,format!("{v:.1} Мбит/с")),Err(e)=>(c.warning,e.clone())};
+                            let (tint,rate)=match value{Ok(v)=>(c.accent,crate::i18n::message("{0} Мбит/с",&[format!("{:.1}", v)])),Err(e)=>(c.warning,e.clone())};
                             ui.colored_label(tint,format!("{} · {rate}",display_name(&item.name)));
                         }
                     }

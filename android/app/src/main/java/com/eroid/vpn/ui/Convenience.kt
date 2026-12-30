@@ -1,4 +1,5 @@
 package com.eroid.vpn.ui
+import com.eroid.vpn.tr
 
 import android.app.Activity
 import android.content.Context
@@ -61,8 +62,8 @@ fun QrActions(scan: Boolean, scanned: () -> Unit, onRead: (String) -> Unit) {
         val content = text.trim()
         if (subscriptionLink(content)) {
             onRead(content)
-            context.message("Ссылка распознана. Проверьте её и нажмите «Добавить».")
-        } else context.message("В QR-коде нет поддерживаемой ссылки")
+            context.message(tr("Ссылка распознана. Проверьте её и нажмите «Добавить»."))
+        } else context.message(tr("В QR-коде нет поддерживаемой ссылки"))
     }
     val camera = rememberLauncherForActivityResult(ScanContract()) { result ->
         if (result.contents != null) accept(result.contents)
@@ -73,7 +74,7 @@ fun QrActions(scan: Boolean, scanned: () -> Unit, onRead: (String) -> Unit) {
             try {
                 accept(withContext(Dispatchers.IO) { readQr(context, uri) })
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { context.message("QR-код не найден. Попробуйте другое изображение.") }
+            catch (_: Exception) { context.message(tr("QR-код не найден. Попробуйте другое изображение.")) }
             finally { reading = false }
         }
     }
@@ -81,13 +82,13 @@ fun QrActions(scan: Boolean, scanned: () -> Unit, onRead: (String) -> Unit) {
             runCatching {
                 camera.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                     .setOrientationLocked(false).setBeepEnabled(false).setBarcodeImageEnabled(false)
-                    .setPrompt("Наведите камеру на QR-код подписки"))
-            }.onFailure { context.message("Камера недоступна. Выберите изображение.") }
+                    .setPrompt(tr("Наведите камеру на QR-код подписки")))
+            }.onFailure { context.message(tr("Камера недоступна. Выберите изображение.")) }
     }
     LaunchedEffect(scan) { if (scan) { scanned(); launchScanner() } }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Action("Сканировать QR", !reading) { launchScanner() }
-        Action(if (reading) "Чтение…" else "Из фото", !reading) { image.launch("image/*") }
+        Action(tr("Сканировать QR"), !reading) { launchScanner() }
+        Action(if (reading) tr("Чтение…") else tr("Из фото"), !reading) { image.launch("image/*") }
     }
 }
 
@@ -123,9 +124,9 @@ fun Convenience(settings: AppSettings, busy: Boolean, apply: (SettingsTransfer) 
                     val data = SettingsTransfer.export(settings, include)
                     requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(data.toByteArray()) }
                 }
-                context.message("Настройки сохранены")
+                context.message(tr("Настройки сохранены"))
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { context.message("Не удалось сохранить файл настроек") }
+            catch (_: Exception) { context.message(tr("Не удалось сохранить файл настроек")) }
             finally { processing = false }
         }
     }
@@ -134,39 +135,39 @@ fun Convenience(settings: AppSettings, busy: Boolean, apply: (SettingsTransfer) 
             processing = true
             try { draft = withContext(Dispatchers.IO) { readBackup(context, uri) } }
             catch (e: CancellationException) { throw e }
-            catch (_: Exception) { context.message("Нужен файл настроек EROID до 1 МБ") }
+            catch (_: Exception) { context.message(tr("Нужен файл настроек EROID до 1 МБ")) }
             finally { processing = false }
         }
     }
     Panel {
-        Text("Быстрый доступ", fontWeight = FontWeight.Bold)
-        Text("Подключение к выбранному серверу одним нажатием.", fontSize = 14.sp, color = colors.secondaryText)
+        Text(tr("Быстрый доступ"), fontWeight = FontWeight.Bold)
+        Text(tr("Подключение к выбранному серверу одним нажатием."), fontSize = 14.sp, color = colors.secondaryText)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Action("В шторку") { (context as? Activity)?.addQuickControl(true) }
-            Action("Виджет") { (context as? Activity)?.addQuickControl(false) }
+            Action(tr("В шторку")) { (context as? Activity)?.addQuickControl(true) }
+            Action(tr("Виджет")) { (context as? Activity)?.addQuickControl(false) }
         }
     }
     Panel {
-        Text("Перенос настроек", fontWeight = FontWeight.Bold)
-        Text("Темы, DNS и правила для Windows и Android. Приложения и системные параметры остаются в пределах одной платформы.",
+        Text(tr("Перенос настроек"), fontWeight = FontWeight.Bold)
+        Text(tr("Темы, DNS и правила для Windows и Android. Приложения и системные параметры остаются в пределах одной платформы."),
             fontSize = 14.sp, color = colors.secondaryText)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Включить ссылки подписок", Modifier.weight(1f), fontSize = 14.sp)
+            Text(tr("Включить ссылки подписок"), Modifier.weight(1f), fontSize = 14.sp)
             Switch(links, { links = it }, enabled = !processing)
         }
-        if (links) Text("Ссылки с ключами попадут в файл без шифрования. Храните его в надёжном месте.",
+        if (links) Text(tr("Ссылки с ключами попадут в файл без шифрования. Храните его в надёжном месте."),
             color = colors.pingMedium, fontSize = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Action("Экспорт", !processing && !busy) { export.launch("eroid-settings.json") }
-            Action("Импорт", !processing && !busy) { import.launch(arrayOf("*/*")) }
+            Action(tr("Экспорт"), !processing && !busy) { export.launch("eroid-settings.json") }
+            Action(tr("Импорт"), !processing && !busy) { import.launch(arrayOf("*/*")) }
         }
     }
     draft?.let { data ->
-        AlertDialog(onDismissRequest = { draft = null }, title = { Text("Импортировать настройки?") },
-            text = { Text("Файл заменит тему, DNS и правила. Сайтов — ${data.sites.size}, ссылок — ${data.links.size}. " +
-                "Существующие подписки останутся. Новые ссылки загрузятся после подтверждения. " +
-                "Используйте только доверенные файлы. Переподключите VPN для применения.") },
-            confirmButton = { TextButton({ draft = null; apply(data) }, enabled = !busy) { Text("Применить") } },
-            dismissButton = { TextButton({ draft = null }) { Text("Отмена") } })
+        AlertDialog(onDismissRequest = { draft = null }, title = { Text(tr("Импортировать настройки?")) },
+            text = { Text(tr("Файл заменит тему, DNS и правила. Сайтов — {0}, ссылок — {1}. ", data.sites.size, data.links.size) +
+                tr("Существующие подписки останутся. Новые ссылки загрузятся после подтверждения. ") +
+                tr("Используйте только доверенные файлы. Переподключите VPN для применения.")) },
+            confirmButton = { TextButton({ draft = null; apply(data) }, enabled = !busy) { Text(tr("Применить")) } },
+            dismissButton = { TextButton({ draft = null }) { Text(tr("Отмена")) } })
     }
 }

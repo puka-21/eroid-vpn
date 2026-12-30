@@ -1,4 +1,5 @@
 package com.eroid.vpn.model
+import com.eroid.vpn.tr
 
 import java.io.Serializable
 import java.security.MessageDigest
@@ -32,7 +33,7 @@ data class Quota(val left: Long?, val expires: Long?) : Serializable {
         }
     }
     fun label(): String = listOfNotNull(left?.let {
-        if (it >= 1073741824) "Осталось %.1f ГБ".format(it / 1073741824.0)
-        else "Осталось %.1f МБ".format(it / 1048576.0)
-    }, expires?.let { "до " + SimpleDateFormat("dd.MM.yyyy", Locale.ROOT).format(Date(it * 1000)) }).joinToString(" · ")
+        if (it >= 1073741824) tr("Осталось %.1f ГиБ").format(it / 1073741824.0)
+        else tr("Осталось %.1f МиБ").format(it / 1048576.0)
+    }, expires?.let { tr("до ") + SimpleDateFormat(if(com.eroid.vpn.Languages.english)"yyyy-MM-dd" else "dd.MM.yyyy", Locale.ROOT).format(Date(it * 1000)) }).joinToString(" · ")
 }

@@ -1,4 +1,5 @@
 package com.eroid.vpn.core
+import com.eroid.vpn.tr
 
 import android.content.Context
 import android.util.Log
@@ -40,16 +41,16 @@ class BoxRunner(private val context: Context) {
         return try {
             ensureSetup()
 
-            emitLog("[EROID] Проверка конфигурации через Libbox...")
+            emitLog(tr("[EROID] Проверка конфигурации через Libbox..."))
             Libbox.checkConfig(configJson)
 
             val handler = object : CommandServerHandler {
                 override fun serviceReload() {
-                    emitLog("[SingBox] Перезагрузка сервиса...")
+                    emitLog(tr("[SingBox] Перезагрузка сервиса..."))
                 }
 
                 override fun serviceStop() {
-                    emitLog("[SingBox] Сервис остановлен.")
+                    emitLog(tr("[SingBox] Сервис остановлен."))
                     onStopped()
                 }
 
@@ -61,7 +62,7 @@ class BoxRunner(private val context: Context) {
                 override fun triggerNativeCrash() {}
             }
 
-            emitLog("[EROID] Инициализация ядра Sing-Box 1.14 через libbox.aar...")
+            emitLog(tr("[EROID] Инициализация ядра Sing-Box 1.14 через libbox.aar..."))
 
             val server = Libbox.newCommandServer(handler, platformInterface)
             commandServer = server
@@ -101,10 +102,10 @@ class BoxRunner(private val context: Context) {
                 client = Libbox.newCommandClient(handler, options)
                 client?.connect()
             }
-            emitLog("[EROID] Туннель Sing-Box успешно запущен!")
+            emitLog(tr("[EROID] Туннель Sing-Box успешно запущен!"))
             true
         } catch (e: Exception) {
-            emitLog("Ядро отклонило конфигурацию или не смогло создать туннель.")
+            emitLog(tr("Ядро отклонило конфигурацию или не смогло создать туннель."))
             false
         }
     }
@@ -122,6 +123,6 @@ class BoxRunner(private val context: Context) {
         commandServer = null
         runCatching { server?.closeService() }.onFailure { Log.w("BoxRunner", "closeService", it) }
         runCatching { server?.close() }.onFailure { Log.w("BoxRunner", "close", it) }
-        emitLog("[EROID] Sing-Box остановлен.")
+        emitLog(tr("[EROID] Sing-Box остановлен."))
     }
 }

@@ -1,4 +1,5 @@
 package com.eroid.vpn.ui
+import com.eroid.vpn.tr
 
 import androidx.compose.foundation.*
 import androidx.compose.animation.core.*
@@ -63,22 +64,22 @@ fun Shell(page: Page, navigate: (Page) -> Unit, scan: () -> Unit, content: @Comp
         Row(Modifier.widthIn(max = 700.dp).fillMaxWidth().height(56.dp).padding(start = 18.dp,end = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (page != Page.Home) IconButton({ navigate(Page.Home) }) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "На главную")
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("На главную"))
             }
             Row(Modifier.weight(1f).clickable { navigate(Page.Home) }) {
                 Text("eroid",fontWeight = FontWeight.ExtraBold,fontSize = 26.sp,letterSpacing = (-1).sp)
                 Text(".",color = c.primary,fontWeight = FontWeight.Black,fontSize = 26.sp)
             }
-            IconButton(scan) { Icon(Icons.Outlined.QrCodeScanner,"Сканировать QR-код",Modifier.size(21.dp)) }
-            IconButton({navigate(Page.Subscriptions)}) { Icon(Icons.Outlined.Add,"Добавить подписку",Modifier.size(25.dp)) }
+            IconButton(scan) { Icon(Icons.Outlined.QrCodeScanner,tr("Сканировать QR-код"),Modifier.size(21.dp)) }
+            IconButton({navigate(Page.Subscriptions)}) { Icon(Icons.Outlined.Add,tr("Добавить подписку"),Modifier.size(25.dp)) }
         }
         Box(Modifier.widthIn(max = 700.dp).fillMaxWidth().weight(1f).padding(horizontal = 17.dp)) { content() }
         HorizontalDivider(color = c.border)
         Row(Modifier.widthIn(max = 700.dp).fillMaxWidth().height(58.dp)) {
-            for ((dest, image, text) in listOf(Triple(Page.Home, Icons.Outlined.Home, "Главная"),
-                Triple(Page.Servers, Icons.Outlined.Dns, "Серверы"),
-                Triple(Page.Protection, Icons.AutoMirrored.Outlined.AltRoute, "Маршруты"),
-                Triple(Page.Settings, Icons.Outlined.Settings, "Настройки"))) {
+            for ((dest, image, text) in listOf(Triple(Page.Home, Icons.Outlined.Home, tr("Главная")),
+                Triple(Page.Servers, Icons.Outlined.Dns, tr("Серверы")),
+                Triple(Page.Protection, Icons.AutoMirrored.Outlined.AltRoute, tr("Маршруты")),
+                Triple(Page.Settings, Icons.Outlined.Settings, tr("Настройки")))) {
                 val active = page == dest || (dest == Page.Settings && page==Page.Logs) || (dest==Page.Protection && page==Page.Traffic) ||
                     (dest == Page.Servers && page == Page.Subscriptions)
                 val tint = if (active) c.primary else c.textMuted
@@ -147,9 +148,9 @@ val Node.protocol: String get() = when (type) {
 
 private fun rate(value: Long?): String = when {
     value == null -> "—"
-    value < 1024 -> "$value Б/с"
-    value < 1048576 -> "%.1f КБ/с".format(value / 1024.0)
-    else -> "%.1f МБ/с".format(value / 1048576.0)
+    value < 1024 -> tr("{0} Б/с", value)
+    value < 1048576 -> tr("%.1f КБ/с").format(value / 1024.0)
+    else -> tr("%.1f МБ/с").format(value / 1048576.0)
 }
 
 @Composable
@@ -174,12 +175,12 @@ private fun Connection(status: VpnStatus, selected: Node?, active: Node?, traffi
     val waiting by EroidVpnService.waiting.collectAsState()
     val proxy by EroidVpnService.localProxy.collectAsState()
     val label = when(status) {
-        VpnStatus.CONNECTED -> if(proxy!=null)"ПРОКСИ ВКЛЮЧЁН" else "ПОДКЛЮЧЕНО"
-        VpnStatus.CONNECTING -> if(waiting)"ОЖИДАНИЕ · VPN ВЫКЛЮЧЕН" else "ПОДКЛЮЧЕНИЕ"
-        VpnStatus.DISCONNECTING -> "ОТКЛЮЧЕНИЕ"
-        VpnStatus.DISCONNECTED -> "ОТКЛЮЧЕНО"
-        VpnStatus.BLOCKED -> "ТРАФИК ЗАБЛОКИРОВАН"
-        VpnStatus.ERROR -> "ОШИБКА ПОДКЛЮЧЕНИЯ"
+        VpnStatus.CONNECTED -> if(proxy!=null)tr("ПРОКСИ ВКЛЮЧЁН") else tr("ПОДКЛЮЧЕНО")
+        VpnStatus.CONNECTING -> if(waiting)tr("ОЖИДАНИЕ · VPN ВЫКЛЮЧЕН") else tr("ПОДКЛЮЧЕНИЕ")
+        VpnStatus.DISCONNECTING -> tr("ОТКЛЮЧЕНИЕ")
+        VpnStatus.DISCONNECTED -> tr("ОТКЛЮЧЕНО")
+        VpnStatus.BLOCKED -> tr("ТРАФИК ЗАБЛОКИРОВАН")
+        VpnStatus.ERROR -> tr("ОШИБКА ПОДКЛЮЧЕНИЯ")
     }
     val speed by EroidVpnService.speed.collectAsState()
     var seconds by remember(status) { mutableLongStateOf(0) }
@@ -218,8 +219,8 @@ private fun Connection(status: VpnStatus, selected: Node?, active: Node?, traffi
         },contentAlignment = Alignment.Center) {
             Box(Modifier.size(101.dp).clip(CircleShape).then(if(c.glass) Modifier.background(Brush.linearGradient(listOf(Color.White,button,Color(0xFFA2BAFF)))) else Modifier.background(button)).clickable(
                 enabled = status != VpnStatus.DISCONNECTING, onClick = toggle),contentAlignment = Alignment.Center) {
-                Icon(Icons.Outlined.PowerSettingsNew, when { blocked -> "Снять блокировку"; connected -> "Отключить VPN"
-                    pending -> "Отменить"; else -> "Подключить VPN" }, Modifier.size(62.dp), tint = Color(0xFF10150D))
+                Icon(Icons.Outlined.PowerSettingsNew, when { blocked -> tr("Снять блокировку"); connected -> tr("Отключить VPN")
+                    pending -> tr("Отменить"); else -> tr("Подключить VPN") }, Modifier.size(62.dp), tint = Color(0xFF10150D))
             }
             if (pending) CircularProgressIndicator(Modifier.size(112.dp),strokeWidth = 2.dp)
         }
@@ -227,22 +228,22 @@ private fun Connection(status: VpnStatus, selected: Node?, active: Node?, traffi
             fontWeight = FontWeight.Bold,fontSize = 22.sp,letterSpacing = 1.sp)
         Spacer(Modifier.height(4.dp))
         Text(when {
-            blocked -> "Ядро остановлено. Отключите VPN, чтобы снять блокировку."
-            connected && active != null && active.key() == backupId -> "Резерв · ${active.name.take(28)}"
-            connected && activeTraffic != traffic -> "Настройки изменились. Переподключитесь"
-            connected && active!=null && active.key()!=selected?.key() -> "Сейчас · ${active.name.take(32)}"
-            connected && proxy!=null -> "Только для настроенных приложений"
-                        connected -> active?.name?.take(36) ?: "Туннель активен"
-            pending -> "Подождите…"
-            status == VpnStatus.ERROR -> "Проверьте профиль и журнал"
-            selected == null -> "Добавьте подписку для подключения"
-            else -> "Нажмите, чтобы подключиться"
+            blocked -> tr("Ядро остановлено. Отключите VPN, чтобы снять блокировку.")
+            connected && active != null && active.key() == backupId -> tr("Резерв · {0}", active.name.take(28))
+            connected && activeTraffic != traffic -> tr("Настройки изменились. Переподключитесь")
+            connected && active!=null && active.key()!=selected?.key() -> tr("Сейчас · {0}", active.name.take(32))
+            connected && proxy!=null -> tr("Только для настроенных приложений")
+                        connected -> active?.name?.take(36) ?: tr("Туннель активен")
+            pending -> tr("Подождите…")
+            status == VpnStatus.ERROR -> tr("Проверьте профиль и журнал")
+            selected == null -> tr("Добавьте подписку для подключения")
+            else -> tr("Нажмите, чтобы подключиться")
         },fontSize = 13.sp, color = c.secondaryText, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         if (connected) RateChart(speed)
         else HorizontalDivider(Modifier.padding(vertical = 13.dp),color = c.border)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Rate("↓ Входящий", if (connected) speed?.first else 0L,false)
-            Rate("↑ Исходящий", if (connected) speed?.second else 0L,true)
+            Rate(tr("↓ Входящий"), if (connected) speed?.first else 0L,false)
+            Rate(tr("↑ Исходящий"), if (connected) speed?.second else 0L,true)
         }
     }
 }
@@ -278,9 +279,9 @@ private fun ServerEntry(node: Node, chosen: Boolean, select: () -> Unit) {
             },fontSize = 11.sp, lineHeight = 17.sp,color = c.secondaryText)
         }
         val ms = node.pingMs
-        Text(ms?.let { if(it<0)"Сбой" else "$it мс" } ?: "—",fontSize = 12.sp,fontWeight = FontWeight.Medium,
+        Text(ms?.let { if(it<0)tr("Сбой") else tr("{0} мс", it) } ?: "—",fontSize = 12.sp,fontWeight = FontWeight.Medium,
             color = when { ms == null -> c.textMuted; ms<0->c.pingBad; ms > 180 -> c.pingMedium; else -> c.pingGood })
-        if (chosen) Icon(Icons.Outlined.CheckCircle,"Выбрано",Modifier.size(16.dp),tint = c.primary)
+        if (chosen) Icon(Icons.Outlined.CheckCircle,tr("Выбрано"),Modifier.size(16.dp),tint = c.primary)
         else Box(Modifier.size(14.dp).background(c.textMuted.copy(.4f),CircleShape))
     }
 }
@@ -299,7 +300,7 @@ fun Dashboard(status: VpnStatus, active: Node?, selected: Node?, profiles: List<
             val idle=status==VpnStatus.DISCONNECTED||status==VpnStatus.ERROR
             Column(Modifier.fillMaxWidth().padding(top=10.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    listOf("VPN (TUN)","Прокси").forEachIndexed { index, label ->
+                    listOf("VPN (TUN)",tr("Прокси")).forEachIndexed { index, label ->
                         val chosen=localProxy==(index==1)
                         val tint=if(chosen)c.primary else c.secondaryText
                         Surface(onClick={ if(!chosen && idle && !busy)switchMode(index==1) },enabled=idle && !busy,
@@ -316,17 +317,20 @@ fun Dashboard(status: VpnStatus, active: Node?, selected: Node?, profiles: List<
                 }
                 if(localProxy){
                     val current=session
-                    Text("HTTP и SOCKS5 только на этом устройстве. Укажите прокси в нужном приложении. Общий VPN выключен.",fontSize=13.sp,lineHeight=18.sp,color=c.secondaryText)
+                    Text(tr("HTTP и SOCKS5 только на этом устройстве. Укажите прокси в нужном приложении. Общий VPN выключен."),fontSize=13.sp,lineHeight=18.sp,color=c.secondaryText)
                     if(current!=null && status==VpnStatus.CONNECTED){
                         Text("127.0.0.1:${current.port}   ·   eroid",fontWeight=FontWeight.Bold)
-                        Action("Скопировать пароль сеанса"){copySecret(current.password)}
+                        Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
+                            Action(tr("Копировать адрес")) {copySecret("127.0.0.1:${current.port}")}
+                            Action(tr("Скопировать пароль сеанса")){copySecret(current.password)}
+                        }
                     }
                 }
                 Row(Modifier.fillMaxWidth().clickable {navigate(Page.Protection)}.padding(vertical=4.dp),
                     verticalAlignment=Alignment.CenterVertically){
                     Icon(Icons.AutoMirrored.Outlined.AltRoute,null,Modifier.size(18.dp),tint=c.primary)
                     Text(traffic.summary,Modifier.weight(1f).padding(start=8.dp),fontSize=14.sp,color=c.primary)
-                    Text("Маршруты",fontSize=13.sp,color=c.secondaryText)
+                    Text(tr("Маршруты"),fontSize=13.sp,color=c.secondaryText)
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null,Modifier.size(18.dp),tint=c.secondaryText)
                 }
             }
@@ -334,24 +338,24 @@ fun Dashboard(status: VpnStatus, active: Node?, selected: Node?, profiles: List<
         item { LocationRow(status,active) }
         item {
             Row(Modifier.padding(top = 7.dp),verticalAlignment = Alignment.CenterVertically) {
-                Text("Профили",fontWeight = FontWeight.Bold,fontSize = 17.sp,modifier = Modifier.weight(1f))
+                Text(tr("Профили"),fontWeight = FontWeight.Bold,fontSize = 17.sp,modifier = Modifier.weight(1f))
                 if (pinging) CircularProgressIndicator(Modifier.size(18.dp),strokeWidth = 2.dp)
                 IconButton(refresh,enabled = !busy && profiles.isNotEmpty()) {
-                    Icon(Icons.Outlined.Refresh,"Обновить подписки",Modifier.size(20.dp))
+                    Icon(Icons.Outlined.Refresh,tr("Обновить подписки"),Modifier.size(20.dp))
                 }
                 Box {
-                    IconButton({menu=true}) { Icon(Icons.Outlined.MoreHoriz,"Ещё") }
+                    IconButton({menu=true}) { Icon(Icons.Outlined.MoreHoriz,tr("Ещё")) }
                     DropdownMenu(menu,{menu=false}) {
-                        DropdownMenuItem({Text("Пинг через VPN")},{menu=false;ping()}, enabled = selected != null && !busy)
-                        DropdownMenuItem({Text("Управление подписками")},{menu=false;navigate(Page.Subscriptions)})
-                        DropdownMenuItem({Text("Маршрутизация")},{menu=false;navigate(Page.Protection)})
-                        DropdownMenuItem({Text("Журнал")},{menu=false;navigate(Page.Logs)})
+                        DropdownMenuItem({Text(tr("Пинг через VPN"))},{menu=false;ping()}, enabled = selected != null && !busy)
+                        DropdownMenuItem({Text(tr("Управление подписками"))},{menu=false;navigate(Page.Subscriptions)})
+                        DropdownMenuItem({Text(tr("Маршрутизация"))},{menu=false;navigate(Page.Protection)})
+                        DropdownMenuItem({Text(tr("Журнал"))},{menu=false;navigate(Page.Logs)})
                     }
                 }
             }
         }
         if (profiles.isEmpty()) item {
-            LinkRow(Icons.Outlined.Add,"Добавить подписку","Ссылка, QR-код или изображение") { navigate(Page.Subscriptions) }
+            LinkRow(Icons.Outlined.Add,tr("Добавить подписку"),tr("Ссылка, QR-код или изображение")) { navigate(Page.Subscriptions) }
         }
         var offset = 0
         profiles.forEachIndexed { i,profile ->
@@ -364,15 +368,15 @@ fun Dashboard(status: VpnStatus, active: Node?, selected: Node?, profiles: List<
                     Icon(Icons.Outlined.Layers,null,Modifier.size(19.dp),tint = c.primary)
                     Column(Modifier.weight(1f)) {
                         val source = if (profile.url.startsWith("https://")) android.net.Uri.parse(profile.url).host else null
-                        Text(source ?: "Личный профиль ${i+1}",fontWeight = FontWeight.SemiBold,fontSize = 15.sp,maxLines = 1,overflow = TextOverflow.Ellipsis)
-                        Text(profile.usage?.label() ?: "Серверов — ${profile.servers.size}",fontSize = 12.sp,lineHeight = 18.sp,color = c.secondaryText)
+                        Text(source ?: tr("Личный профиль {0}", i+1),fontWeight = FontWeight.SemiBold,fontSize = 15.sp,maxLines = 1,overflow = TextOverflow.Ellipsis)
+                        Text(profile.usage?.label() ?: tr("Серверов — {0}", profile.servers.size),fontSize = 12.sp,lineHeight = 18.sp,color = c.secondaryText)
                     }
-                    Icon(if (hidden) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess,"Свернуть или развернуть",Modifier.size(19.dp))
+                    Icon(if (hidden) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess,tr("Свернуть или развернуть"),Modifier.size(19.dp))
                 }
             }
             if (!hidden) {
                 if (profile.servers.isEmpty()) item {
-                    TextButton({navigate(Page.Subscriptions)}) { Text("Проверить подписку") }
+                    TextButton({navigate(Page.Subscriptions)}) { Text(tr("Проверить подписку")) }
                 }
                 items(profile.servers.size) { j ->
                     ServerEntry(profile.servers[j],index == first+j) {select(first+j)}

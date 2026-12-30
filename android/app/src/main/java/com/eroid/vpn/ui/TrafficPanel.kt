@@ -1,4 +1,5 @@
 package com.eroid.vpn.ui
+import com.eroid.vpn.tr
 
 import android.content.Context
 import android.content.Intent
@@ -62,14 +63,14 @@ fun TrafficPanel(traffic: Traffic, active: Traffic?, nodes: List<Node>, back:()-
     }
     val apps = remember(installed, traffic.apps, search) {
         val present = installed.mapTo(hashSetOf()) { it.id }
-        val missing = traffic.apps.filterNot { it in present }.map { AppItem(it, "Нет в списке устройства") }
+        val missing = traffic.apps.filterNot { it in present }.map { AppItem(it, tr("Нет в списке устройства")) }
         (missing + installed).filter { it.label.contains(search, true) || it.id.contains(search, true) }
     }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(vertical = 18.dp)) {
         item {
-            Action("‹  Маршрутизация",click=back)
-            Heading("Приложения и сайты")
+            Action(tr("‹  Маршрутизация"),click=back)
+            Heading(tr("Приложения и сайты"))
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 TrafficMode.entries.forEach { mode ->
@@ -82,7 +83,7 @@ fun TrafficPanel(traffic: Traffic, active: Traffic?, nodes: List<Node>, back:()-
                         border = BorderStroke(1.dp, if (selected) c.primary else c.border),
                         shape = RoundedCornerShape(10.dp)) {
                         Box(Modifier.heightIn(min = 46.dp), contentAlignment = Alignment.Center) {
-                            Text(if (mode == TrafficMode.ALL) "Всё" else mode.title, fontSize = 14.sp,
+                            Text(if (mode == TrafficMode.ALL) tr("Всё") else mode.title, fontSize = 14.sp,
                                 color = if (selected) c.primary else c.primaryText, fontWeight = FontWeight.Bold)
                         }
                     }
@@ -93,19 +94,19 @@ fun TrafficPanel(traffic: Traffic, active: Traffic?, nodes: List<Node>, back:()-
         item {
             Panel {
                 if (traffic.mode == TrafficMode.APPS) {
-                    Toggle("Всё через VPN, кроме выбранных",traffic.exclude) { save(traffic.copy(exclude = it)) }
+                    Toggle(tr("Всё через VPN, кроме выбранных"),traffic.exclude) { save(traffic.copy(exclude = it)) }
                     if (!traffic.exclude && android.os.Build.VERSION.SDK_INT < 29)
-                        Text("Выбор сервера для приложения требует Android 10 или новее.", color = c.textMuted)
+                        Text(tr("Выбор сервера для приложения требует Android 10 или новее."), color = c.textMuted)
                 }
                 Text(traffic.summary, fontWeight = FontWeight.Bold, color = c.primary)
                 Text(when (traffic.mode) {
-                    TrafficMode.ALL -> "VPN работает для всего устройства с учётом ваших исключений."
-                    TrafficMode.APPS -> if (traffic.exclude) "Отмеченные приложения подключатся напрямую. Остальные — через VPN." else "Отметьте приложения для VPN. Остальные подключатся напрямую."
-                    TrafficMode.SITES -> "VPN для выбранных доменов и их поддоменов. Остальной трафик идёт напрямую. Если браузер скрывает домен, выберите сам браузер в разделе «Приложения»."
+                    TrafficMode.ALL -> tr("VPN работает для всего устройства с учётом ваших исключений.")
+                    TrafficMode.APPS -> if (traffic.exclude) tr("Отмеченные приложения подключатся напрямую. Остальные — через VPN.") else tr("Отметьте приложения для VPN. Остальные подключатся напрямую.")
+                    TrafficMode.SITES -> tr("VPN для выбранных доменов и их поддоменов. Остальной трафик идёт напрямую. Если браузер скрывает домен, выберите сам браузер в разделе «Приложения».")
                 }, color = c.secondaryText, fontSize = 14.sp, lineHeight = 20.sp)
-                if (traffic.empty) Text("Чтобы подключиться, заполните список.", color = c.pingMedium, fontSize = 13.sp)
+                if (traffic.empty) Text(tr("Чтобы подключиться, заполните список."), color = c.pingMedium, fontSize = 13.sp)
                 if (active != null && active != traffic) {
-                    Text("Сейчас — ${active.summary}. Переподключите VPN, чтобы применить выбор.",
+                    Text(tr("Сейчас — {0}. Переподключите VPN, чтобы применить выбор.", active.summary),
                         color = c.pingMedium, fontSize = 13.sp)
                 }
             }
@@ -115,14 +116,14 @@ fun TrafficPanel(traffic: Traffic, active: Traffic?, nodes: List<Node>, back:()-
             TrafficMode.APPS -> {
                 item {
                     OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), singleLine = true,
-                        placeholder = { Text("Поиск приложений", fontSize = 14.sp) },
+                        placeholder = { Text(tr("Поиск приложений"), fontSize = 14.sp) },
                         leadingIcon = { Icon(Icons.Outlined.Search, null) },
                         trailingIcon = {
-                            IconButton({ refresh++ }) { Icon(Icons.Outlined.Refresh, "Обновить список") }
+                            IconButton({ refresh++ }) { Icon(Icons.Outlined.Refresh, tr("Обновить список")) }
                         }, shape = RoundedCornerShape(10.dp))
                 }
                 if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                else if (apps.isEmpty()) item { Text("Нет подходящих приложений", color = c.secondaryText) }
+                else if (apps.isEmpty()) item { Text(tr("Нет подходящих приложений"), color = c.secondaryText) }
                 items(apps, key = { it.id }) { app ->
                     val selected = app.id in traffic.apps
                     Surface(onClick = {
@@ -141,7 +142,7 @@ fun TrafficPanel(traffic: Traffic, active: Traffic?, nodes: List<Node>, back:()-
                         }
                     }
                     if (selected && !traffic.exclude && android.os.Build.VERSION.SDK_INT >= 29) {
-                        ServerChoice(nodes,traffic.assigned[app.id],"Основной сервер") { key ->
+                        ServerChoice(nodes,traffic.assigned[app.id],tr("Основной сервер")) { key ->
                             save(traffic.copy(assigned = if(key == null) traffic.assigned - app.id else traffic.assigned + (app.id to key)))
                         }
                     }
@@ -150,14 +151,14 @@ fun TrafficPanel(traffic: Traffic, active: Traffic?, nodes: List<Node>, back:()-
             TrafficMode.SITES -> {
                 item {
                     OutlinedTextField(domain, { domain = it; error = null }, Modifier.fillMaxWidth(),
-                        singleLine = true, label = { Text("Домен или ссылка") },
+                        singleLine = true, label = { Text(tr("Домен или ссылка")) },
                         placeholder = { Text("example.com") }, isError = error != null,
                         shape = RoundedCornerShape(10.dp),
                         trailingIcon = { IconButton({
                             val host = normalizeSite(domain)
                             error = when {
-                                host == null -> "Укажите домен, например example.com"
-                                host in traffic.sites -> "Сайт уже в списке"
+                                host == null -> tr("Укажите домен, например example.com")
+                                host in traffic.sites -> tr("Сайт уже в списке")
                                 else -> {
                                     save(traffic.copy(sites = traffic.sites + host))
                                     domain = ""
@@ -165,7 +166,7 @@ fun TrafficPanel(traffic: Traffic, active: Traffic?, nodes: List<Node>, back:()-
                                     null
                                 }
                             }
-                        }) { Icon(Icons.Outlined.AddCircle, "Добавить сайт", tint = c.primary) } })
+                        }) { Icon(Icons.Outlined.AddCircle, tr("Добавить сайт"), tint = c.primary) } })
                     error?.let { Text(it, color = c.pingBad, fontSize = 13.sp) }
                 }
                 items(traffic.sites, key = { it }) { host ->
@@ -174,7 +175,7 @@ fun TrafficPanel(traffic: Traffic, active: Traffic?, nodes: List<Node>, back:()-
                             Icon(Icons.Outlined.Language, null, tint = c.primary)
                             Text(host, Modifier.weight(1f).padding(horizontal = 10.dp), fontSize = 15.sp)
                             IconButton({ save(traffic.copy(sites = traffic.sites - host)) }) {
-                                Icon(Icons.Outlined.Close, "Удалить $host", tint = c.secondaryText)
+                                Icon(Icons.Outlined.Close, tr("Удалить {0}", host), tint = c.secondaryText)
                             }
                         }
                     }

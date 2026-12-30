@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::tr;
 use crate::types::hex_digest;
 use std::io::{Read, Write};
 use windows_sys::Win32::Security::Cryptography::*;
@@ -43,16 +44,16 @@ fn fetch(path: &str, limit: u64) -> Result<Vec<u8>, String> {
     let resp = agent
         .get(&format!("{RELEASES}/{path}"))
         .call()
-        .map_err(|_| "Нет ответа от GitHub")?;
+        .map_err(|_| tr("Нет ответа от GitHub"))?;
     if resp.status() != 200 {
-        return Err("Ошибка загрузки с GitHub".into());
+        return Err(tr("Ошибка загрузки с GitHub").into());
     }
     resp.into_reader()
         .take(limit + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| "Загрузка прервалась")?;
+        .map_err(|_| tr("Загрузка прервалась"))?;
     if bytes.len() as u64 > limit {
-        return Err("Слишком большой файл".into());
+        return Err(tr("Слишком большой файл").into());
     }
     Ok(bytes)
 }
@@ -61,10 +62,10 @@ fn version(v: &str) -> Result<[u32; 3], String> {
         .split('.')
         .map(|s| s.parse::<u32>())
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| "Неверная версия")?;
-    let result: [u32; 3] = values.try_into().map_err(|_| "Неверная версия")?;
+        .map_err(|_| tr("Неверная версия"))?;
+    let result: [u32; 3] = values.try_into().map_err(|_| tr("Неверная версия"))?;
     if v != format!("{}.{}.{}", result[0], result[1], result[2]) {
-        return Err("Неверная версия".into());
+        return Err(tr("Неверная версия").into());
     }
     Ok(result)
 }
@@ -76,18 +77,18 @@ fn check() -> Result<Option<Package>, String> {
     let bytes = fetch("latest/download/BUILD-INFO.json", 65536)?;
     let sig = fetch("latest/download/BUILD-INFO.p7s", 65536)?;
     if !verify(&bytes, &sig) {
-        return Err("Подпись сведений о сборке не прошла проверку".into());
+        return Err(tr("Подпись сведений о сборке не прошла проверку").into());
     }
     let info: serde_json::Value =
-        serde_json::from_slice(&bytes).map_err(|_| "Ошибка чтения сборки")?;
-    let v = info["version"].as_str().ok_or("Нет версии")?;
+        serde_json::from_slice(&bytes).map_err(|_| tr("Ошибка чтения сборки"))?;
+    let v = info["version"].as_str().ok_or(tr("Нет версии"))?;
     if version(v)? <= version(env!("CARGO_PKG_VERSION"))? {
         return Ok(None);
     }
     let name = format!("EROID-VPN-{v}.exe");
     let file = fetch(&format!("download/v{v}/{name}"), 160 * 1024 * 1024)?;
     if info["sha256"][&name] != hex_digest(&file) {
-        return Err("Файл не совпадает с подписанной суммой SHA-256".into());
+        return Err(tr("Файл не совпадает с подписанной суммой SHA-256").into());
     }
     Ok(Some(Package {
         version: v.to_owned(),
@@ -129,7 +130,7 @@ impl Updater {
             return;
         }
         self.started = true;
-        self.message = "Проверяем GitHub…".into();
+        self.message = tr("Проверяем GitHub…").into();
         let (tx, rx) = channel();
         self.rx = Some(rx);
         thread::spawn(move || {
@@ -144,12 +145,14 @@ impl Updater {
             self.rx = None;
             self.message = match result {
                 Ok(Some(item)) => {
-                    self.message =
-                        format!("Версия {} проверена и готова к установке", item.version);
+                    self.message = crate::i18n::message(
+                        "Версия {0} проверена и готова к установке",
+                        &[format!("{}", item.version)],
+                    );
                     self.ready = Some(item);
                     return true;
                 }
-                Ok(None) => "Установлена актуальная версия".into(),
+                Ok(None) => tr("Установлена актуальная версия").into(),
                 Err(e) => e,
             };
         }
@@ -159,20 +162,23 @@ impl Updater {
         ui.label(&self.message);
         if let Some(package) = &self.ready {
             if ui
-                .add_enabled(idle, egui::Button::new("Установить и перезапустить"))
+                .add_enabled(idle, egui::Button::new(tr("Установить и перезапустить")))
                 .clicked()
             {
                 if install(&package.bytes).is_ok() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 } else {
-                    self.message = "Не удалось заменить файл. Проверьте права на папку.".into();
+                    self.message = tr("Не удалось заменить файл. Проверьте права на папку.").into();
                 }
             }
             if !idle {
-                ui.label("Перед установкой отключите VPN.");
+                ui.label(tr("Перед установкой отключите VPN."));
             }
         } else if ui
-            .add_enabled(self.rx.is_none(), egui::Button::new("Проверить обновления"))
+            .add_enabled(
+                self.rx.is_none(),
+                egui::Button::new(tr("Проверить обновления")),
+            )
             .clicked()
         {
             self.start()

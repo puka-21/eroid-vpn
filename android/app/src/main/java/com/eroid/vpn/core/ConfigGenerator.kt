@@ -1,4 +1,5 @@
 package com.eroid.vpn.core
+import com.eroid.vpn.tr
 
 import com.eroid.vpn.model.*
 import com.google.gson.GsonBuilder
@@ -33,8 +34,8 @@ class ConfigGenerator {
 
     fun generateJson(node: Node, core: CoreConfig, rulesDir: File? = null, available: List<Node> = emptyList(), session:ProxySession?=null): String {
         val traffic = core.traffic
-        require(!traffic.empty) { "Список для VPN пуст" }
-        require(supportedNode(node)) { "Требуется защищённый профиль. Для VLESS включите TLS или Reality." }
+        require(!traffic.empty) { tr("Список для VPN пуст") }
+        require(supportedNode(node)) { tr("Требуется защищённый профиль. Для VLESS включите TLS или Reality.") }
         require(validDnsAddress(core.dnsRemote) && validDnsAddress(core.dnsDirect))
         require(core.customBypassDomains.all { normalizeSite(it) == it })
         require(traffic.sites.all { normalizeSite(it) == it })
@@ -200,7 +201,7 @@ class ConfigGenerator {
                     val byKey = available.associateBy { it.key() }
                     val groups = traffic.apps.filter { it in traffic.assigned }.groupBy { traffic.assigned.getValue(it) }
                     groups.entries.forEachIndexed { index, (id, apps) ->
-                        val assigned = requireNotNull(byKey[id]) { "Назначенный сервер исчез" }
+                        val assigned = requireNotNull(byKey[id]) { tr("Назначенный сервер исчез") }
                         require(supportedNode(assigned))
                         val tag = "app-$index"
                         if (assigned.type in setOf(NodeType.WIREGUARD,NodeType.OPENCONNECT,NodeType.OPENVPN)) {

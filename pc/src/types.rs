@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -61,10 +62,16 @@ pub struct Traffic {
 impl Traffic {
     pub fn summary(&self) -> String {
         match self.mode {
-            TrafficMode::All => "Весь трафик".into(),
-            TrafficMode::Apps if self.exclude => format!("Кроме приложений · {}", self.apps.len()),
-            TrafficMode::Apps => format!("Только приложения · {}", self.apps.len()),
-            TrafficMode::Sites => format!("Только сайты · {}", self.sites.len()),
+            TrafficMode::All => tr("Весь трафик").into(),
+            TrafficMode::Apps if self.exclude => {
+                crate::i18n::message("Кроме приложений · {0}", &[format!("{}", self.apps.len())])
+            }
+            TrafficMode::Apps => {
+                crate::i18n::message("Только приложения · {0}", &[format!("{}", self.apps.len())])
+            }
+            TrafficMode::Sites => {
+                crate::i18n::message("Только сайты · {0}", &[format!("{}", self.sites.len())])
+            }
         }
     }
     pub fn empty(&self) -> bool {
@@ -176,6 +183,7 @@ impl Default for AppSettings {
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
+    pub language: String,
     pub hide_meter: bool,
     pub favorites: Vec<String>,
     pub sort: u8,
@@ -247,9 +255,15 @@ impl Quota {
         let mut info = vec![];
         if let Some(size) = self.left {
             info.push(if size >= 1 << 30 {
-                format!("Осталось {:.1} ГБ", size as f64 / 1073741824.)
+                crate::i18n::message(
+                    "Осталось {0} ГиБ",
+                    &[format!("{:.1}", size as f64 / 1073741824.)],
+                )
             } else {
-                format!("Осталось {:.1} МБ", size as f64 / 1048576.)
+                crate::i18n::message(
+                    "Осталось {0} МиБ",
+                    &[format!("{:.1}", size as f64 / 1048576.)],
+                )
             });
         }
         if let Some(s) = self.expires {
@@ -274,9 +288,13 @@ impl Quota {
                 if FileTimeToSystemTime(&file, &mut utc) != 0
                     && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) != 0
                 {
-                    info.push(format!(
-                        "до {:02}.{:02}.{}",
-                        local.wDay, local.wMonth, local.wYear
+                    info.push(crate::i18n::message(
+                        "до {0}.{1}.{2}",
+                        &[
+                            format!("{:02}", local.wDay),
+                            format!("{:02}", local.wMonth),
+                            format!("{}", local.wYear),
+                        ],
                     ));
                 }
             }

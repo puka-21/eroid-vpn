@@ -1,4 +1,5 @@
 package com.eroid.vpn.core
+import com.eroid.vpn.tr
 
 import android.app.*
 import android.app.job.*
@@ -71,7 +72,7 @@ class ExpiryJob : JobService() {
             val store = context.getSharedPreferences("expiration",0)
             val edit = store.edit().clear()
             if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
-                NotificationChannel("expiry","Срок подписки",NotificationManager.IMPORTANCE_DEFAULT))
+                NotificationChannel("expiry",tr("Срок подписки"),NotificationManager.IMPORTANCE_DEFAULT))
             val intent = PendingIntent.getActivity(context, JOB, Intent(context, MainActivity::class.java),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             settings.subscriptions.forEachIndexed { index, p ->
@@ -80,9 +81,9 @@ class ExpiryJob : JobService() {
                 val key = "$index-$expiry"
                 val previous = store.getInt(key,Int.MAX_VALUE)
                 if (days < previous) {
-                    val text = if (days==0) "Срок истёк" else "До окончания не более $days дн."
+                    val text = if (days==0) tr("Срок истёк") else tr("До окончания не более {0} дн.", days)
                     val message = NotificationCompat.Builder(context,"expiry")
-                        .setSmallIcon(R.drawable.ic_vpn).setContentTitle("EROID VPN · Подписка №${index+1}")
+                        .setSmallIcon(R.drawable.ic_vpn).setContentTitle(tr("EROID VPN · Подписка №{0}", index+1))
                         .setContentText(text).setContentIntent(intent).setAutoCancel(true).build()
                     manager.notify("subscription",index,message)
                 }

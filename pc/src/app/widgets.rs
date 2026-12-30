@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::theme::ThemeColors;
 use eframe::egui::{
     self, vec2, Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Frame, Margin,
@@ -469,7 +470,12 @@ pub fn server(
             "VLESS" if node.config["tls"]["enabled"] == true => "VLESS · TLS",
             other => other,
         };
-        let detail = source.map(|i| format!("{protocol}  ·  Подписка {}", i + 1));
+        let detail = source.map(|i| {
+            crate::i18n::message(
+                "{0}  ·  Подписка {1}",
+                &[format!("{}", protocol), format!("{}", i + 1)],
+            )
+        });
         single_line(
             p,
             r.left_center() + vec2(49., 10.),
@@ -479,9 +485,9 @@ pub fn server(
             c.text_secondary,
         );
         let (ping, col) = match node.ping {
-            Some(ms) if ms < 0 => ("Сбой".into(), c.warning),
+            Some(ms) if ms < 0 => (tr("Сбой").into(), c.warning),
             Some(ms) => (
-                format!("{ms} мс"),
+                crate::i18n::message("{0} мс", &[format!("{}", ms)]),
                 if ms <= 180 { c.success } else { c.warning },
             ),
             None if crate::pinger::udp_only(node) => ("UDP".to_string(), c.text_secondary),

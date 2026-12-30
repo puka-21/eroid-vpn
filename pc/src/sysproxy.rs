@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use winreg::enums::*;
 use winreg::RegKey;
 
@@ -43,13 +44,13 @@ impl ProxyGuard {
     pub fn enable(port: u16) -> Result<Self, String> {
         let key = RegKey::predef(HKEY_CURRENT_USER)
             .open_subkey_with_flags(INTERNET_SETTINGS, KEY_READ | KEY_SET_VALUE)
-            .map_err(|_| "Нет доступа к системному прокси")?;
+            .map_err(|_| tr("Нет доступа к системному прокси"))?;
         let mut previous = [None, None, None];
         for (i, name) in FIELDS.iter().enumerate() {
             match key.get_raw_value(name) {
                 Ok(value) => previous[i] = Some(value),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => return Err("Не удалось сохранить параметры системного прокси".into()),
+                Err(_) => return Err(tr("Не удалось сохранить параметры системного прокси").into()),
             }
         }
         let guard = Self {
@@ -64,7 +65,7 @@ impl ProxyGuard {
                 )
             })
             .and_then(|_| key.set_value("ProxyEnable", &1u32))
-            .map_err(|_| "Ошибка настройки системного прокси")?;
+            .map_err(|_| tr("Ошибка настройки системного прокси"))?;
         refresh_system_proxy();
         Ok(guard)
     }

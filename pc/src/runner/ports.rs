@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use std::net::TcpListener;
 use windows_sys::Win32::NetworkManagement::IpHelper::*;
 use windows_sys::Win32::Networking::WinSock::AF_INET;
@@ -7,17 +8,17 @@ pub(super) fn available(preferred: u16, avoid: u16) -> Result<u16, String> {
     for _ in 0..5 {
         let socket = TcpListener::bind(("127.0.0.1", preferred))
             .or_else(|_| TcpListener::bind(("127.0.0.1", 0)))
-            .map_err(|_| "Нет свободного локального порта")?;
+            .map_err(|_| tr("Нет свободного локального порта"))?;
         let port = socket
             .local_addr()
-            .map_err(|_| "Ошибка чтения порта")?
+            .map_err(|_| tr("Ошибка чтения порта"))?
             .port();
         if port != avoid {
             return Ok(port);
         }
         preferred = 0;
     }
-    Err("Порты заняты".into())
+    Err(tr("Порты заняты").into())
 }
 
 // A successful connect alone could reach a different process after bind(0).

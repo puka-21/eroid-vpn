@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::tr;
 use crate::types::{Node, Pin};
 use ring::{
     pbkdf2,
@@ -84,7 +85,7 @@ pub(super) fn pick(
             .iter()
             .find(|n| n.key() == *value)
             .map(|n| display_name(&n.name))
-            .unwrap_or_else(|| "Сервер удалён — выберите другой".into())
+            .unwrap_or_else(|| tr("Сервер удалён — выберите другой").into())
     };
     egui::ComboBox::from_id_source(id)
         .width(ui.available_width())
@@ -108,7 +109,7 @@ pub(super) fn server_picker(
     map: &mut BTreeMap<String, String>,
 ) {
     let mut value = map.get(id).cloned().unwrap_or_default();
-    if pick(ui, id, nodes, &mut value, "Основной сервер") {
+    if pick(ui, id, nodes, &mut value, tr("Основной сервер")) {
         if value.is_empty() {
             map.remove(id);
         } else {
@@ -143,8 +144,8 @@ impl VpnApp {
                 ui.vertical_centered(|ui| {
                     ui.add_space(ui.available_height() * 0.22);
                     ui.label(title("eroid.", 30.).color(c.accent));
-                    ui.label("Введите PIN для доступа к клиенту");
-                    let input = field(ui, &mut self.advanced.pin, "6 цифр");
+                    ui.label(tr("Введите PIN для доступа к клиенту"));
+                    let input = field(ui, &mut self.advanced.pin, tr("6 цифр"));
                     input.request_focus();
                     let wait = self
                         .settings
@@ -153,8 +154,11 @@ impl VpnApp {
                         .as_ref()
                         .map_or(0, |p| p.retry_after.saturating_sub(timestamp()));
                     if wait > 0 {
-                        ui.label(format!("Повтор через {wait} с"));
-                    } else if ui.button("Разблокировать").clicked()
+                        ui.label(crate::i18n::message(
+                            "Повтор через {0} с",
+                            &[format!("{}", wait)],
+                        ));
+                    } else if ui.button(tr("Разблокировать")).clicked()
                         || ui.input(|i| i.key_pressed(egui::Key::Enter))
                     {
                         let ok = self
@@ -168,7 +172,7 @@ impl VpnApp {
                         self.advanced.message = if ok {
                             String::new()
                         } else {
-                            "Неверный PIN".into()
+                            tr("Неверный PIN").into()
                         };
                         self.save_settings();
                     }
@@ -184,31 +188,31 @@ impl VpnApp {
         let mut save = false;
         if self.features.section == 1 {
             panel(c,16.).show(ui,|ui|{
-            ui.set_width(ui.available_width());ui.label(title("Соединение",16.));
-            save|=ui.checkbox(&mut self.settings.options.reconnect,"Автопереподключение").changed();
-            ui.label("Резервный сервер");
-            save|=pick(ui,"backup",&self.settings.nodes,&mut self.settings.options.fallback,"Не использовать");
-            ui.label("При включении любой опции проверяем туннель через Cloudflare (при сбое — GitHub) каждые 30 с. После двух ошибок — переподключение. Изменения действуют со следующего сеанса.");
+            ui.set_width(ui.available_width());ui.label(title(tr("Соединение"),16.));
+            save|=ui.checkbox(&mut self.settings.options.reconnect,tr("Автопереподключение")).changed();
+            ui.label(tr("Резервный сервер"));
+            save|=pick(ui,"backup",&self.settings.nodes,&mut self.settings.options.fallback,tr("Не использовать"));
+            ui.label(tr("При включении любой опции проверяем туннель через Cloudflare (при сбое — GitHub) каждые 30 с. После двух ошибок — переподключение. Изменения действуют со следующего сеанса."));
             if let Some(report)=self.advanced.report.as_ref().and_then(|r|r.try_recv().ok()){
                 self.advanced.diagnostic=report;self.advanced.report=None;
             }
-            ui.small("При подключении проверяем TCP и UDP по ответу DNS 1.1.1.1 на example.com, TLS — по HTTPS через VPN.");
-            if ui.add_enabled(self.advanced.report.is_none(),egui::Button::new("Диагностика подключения")).clicked(){
+            ui.small(tr("При подключении проверяем TCP и UDP по ответу DNS 1.1.1.1 на example.com, TLS — по HTTPS через VPN."));
+            if ui.add_enabled(self.advanced.report.is_none(),egui::Button::new(tr("Диагностика подключения"))).clicked(){
                 let cfg=self.current_generated_config();
                 let probe=if self.runner.is_running(){self.features.probe.clone()}else{None};
                 let active_port=self.runner.current_port();
                 let port=self.settings.port;
                 let (tx,rx)=channel();
                 self.advanced.report=Some(rx);
-                self.advanced.diagnostic="Проверка…".to_owned();
+                self.advanced.diagnostic=tr("Проверка…").to_owned();
                 thread::spawn(move||{
                     let test=match cfg{
-                        None=>"Проверьте выбранный сервер, DNS и назначения программ".to_owned(),
-                        Some(cfg)=>match crate::runner::check(&cfg){Ok(())=>"Конфигурация принята".to_owned(),Err(e)=>e}
+                        None=>tr("Проверьте выбранный сервер, DNS и назначения программ").to_owned(),
+                        Some(cfg)=>match crate::runner::check(&cfg){Ok(())=>tr("Конфигурация принята").to_owned(),Err(e)=>e}
                     };
-                    let net=if crate::runner::probe::network().is_empty(){"Нет основного IPv4-маршрута"}else{"Сетевой маршрут найден"};
-                    let port=if let Some(p)=active_port{format!("Порт сеанса · {p}")}else if std::net::TcpListener::bind(("127.0.0.1",port)).is_ok(){"Порт свободен".into()}else{"При запуске будет выбран свободный порт".into()};
-                    let checks=probe.map_or_else(||"Для проверки TCP, UDP, DNS и TLS подключитесь к серверу.".to_string(),|p|crate::runner::probe_net::diagnose(&p));
+                    let net=if crate::runner::probe::network().is_empty(){tr("Нет основного IPv4-маршрута")}else{tr("Сетевой маршрут найден")};
+                    let port=if let Some(p)=active_port{crate::i18n::message("Порт сеанса · {0}",&[format!("{}", p)])}else if std::net::TcpListener::bind(("127.0.0.1",port)).is_ok(){tr("Порт свободен").into()}else{tr("При запуске будет выбран свободный порт").into()};
+                    let checks=probe.map_or_else(||tr("Для проверки TCP, UDP, DNS и TLS подключитесь к серверу.").to_string(),|p|crate::runner::probe_net::diagnose(&p));
                     let _=tx.send(format!("{net}\n{test}\n{port}\n{checks}"));
                 });
             }
@@ -217,23 +221,28 @@ impl VpnApp {
         } else if self.features.section == 0 {
             panel(c, 16.).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(title("Оформление", 16.));
-                ui.label("Цвет акцента");
+                ui.label(title(tr("Оформление"), 16.));
+                ui.label(tr("Цвет акцента"));
                 ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.;
                     for value in [
                         0u32, 0xb2ff66, 0x45dffc, 0xffac63, 0xc799ff, 0xff7299, 0xffffff,
                     ] {
                         let [_, r, g, b] = value.to_be_bytes();
                         if value == 0 {
                             save |= ui
-                                .selectable_value(&mut self.settings.options.accent, 0, "По теме")
+                                .selectable_value(
+                                    &mut self.settings.options.accent,
+                                    0,
+                                    tr("По теме"),
+                                )
                                 .changed();
                             continue;
                         }
                         let color = Color32::from_rgb(r, g, b);
                         if ui
                             .add_sized(
-                                [25., 26.],
+                                [23., 26.],
                                 egui::Button::new(if self.settings.options.accent == value {
                                     "•"
                                 } else {
@@ -249,7 +258,7 @@ impl VpnApp {
                     }
                 });
                 if ui
-                    .checkbox(&mut self.settings.options.compact, "Компактное окно")
+                    .checkbox(&mut self.settings.options.compact, tr("Компактное окно"))
                     .changed()
                 {
                     save = true;
@@ -266,31 +275,31 @@ impl VpnApp {
         } else {
             panel(c, 16.).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(title("Доступ к приложению", 16.));
+                ui.label(title(tr("Доступ к приложению"), 16.));
                 let enabled = self.settings.options.lock.is_some();
                 if enabled {
-                    if ui.button("Заблокировать сейчас").clicked() {
+                    if ui.button(tr("Заблокировать сейчас")).clicked() {
                         self.lock();
                     }
-                    ui.label("При запуске и сворачивании потребуется PIN.");
+                    ui.label(tr("При запуске и сворачивании потребуется PIN."));
                 }
                 field(
                     ui,
                     &mut self.advanced.pin,
                     if enabled {
-                        "Текущий PIN"
+                        tr("Текущий PIN")
                     } else {
-                        "Новый PIN · 6 цифр"
+                        tr("Новый PIN · 6 цифр")
                     },
                 );
                 if !enabled {
-                    field(ui, &mut self.advanced.confirm, "Повторите PIN");
+                    field(ui, &mut self.advanced.confirm, tr("Повторите PIN"));
                 }
                 if ui
                     .button(if enabled {
-                        "Убрать PIN"
+                        tr("Убрать PIN")
                     } else {
-                        "Установить PIN"
+                        tr("Установить PIN")
                     })
                     .clicked()
                 {
@@ -311,9 +320,9 @@ impl VpnApp {
                     self.advanced.pin.clear();
                     self.advanced.confirm.clear();
                     self.advanced.message = if valid {
-                        "Настройки доступа изменены"
+                        tr("Настройки доступа изменены")
                     } else {
-                        "Проверьте PIN или подождите 30 с после 5 ошибок"
+                        tr("Проверьте PIN или подождите 30 с после 5 ошибок")
                     }
                     .into();
                 }
@@ -324,16 +333,18 @@ impl VpnApp {
             panel(c, 16.).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(title(
-                    concat!("Обновления · ", env!("CARGO_PKG_VERSION")),
+                    format!("{}{}", tr("Обновления · "), env!("CARGO_PKG_VERSION")),
                     16.,
                 ));
                 save |= ui
                     .checkbox(
                         &mut self.settings.options.updates,
-                        "Автозагрузка с GitHub при запуске",
+                        tr("Автозагрузка с GitHub при запуске"),
                     )
                     .changed();
-                ui.label("Проверяем подпись и SHA-256. Установка после подтверждения.");
+                ui.label(tr(
+                    "Проверяем подпись и SHA-256. Установка после подтверждения.",
+                ));
                 self.advanced.updates.ui(ui, idle);
             });
         }

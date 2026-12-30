@@ -1,4 +1,5 @@
 use super::probe::Probe;
+use crate::i18n::tr;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, UdpSocket};
 use std::time::{Duration, Instant};
@@ -78,16 +79,20 @@ pub fn diagnose(probe: &Probe) -> String {
     let tcp = timed(false);
     let udp = timed(true);
     let tls = probe.latency();
-    let result =
-        |v: Option<i64>| v.map_or_else(|| "нет ответа".to_string(), |ms| format!("{ms} мс"));
+    let result = |v: Option<i64>| {
+        v.map_or_else(
+            || tr("нет ответа").to_string(),
+            |ms| crate::i18n::message("{0} мс", &[format!("{}", ms)]),
+        )
+    };
     format!(
         "TCP · {}\nUDP · {}\nDNS · {}\nTLS / HTTPS · {}",
         result(tcp),
         result(udp),
         if tcp.is_some() || udp.is_some() {
-            "получен ответ"
+            tr("получен ответ")
         } else {
-            "не подтверждён"
+            tr("не подтверждён")
         },
         result(tls)
     )

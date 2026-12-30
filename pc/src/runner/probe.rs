@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::tr;
 use crate::types::{CoreConfig, Node};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{json, Value};
@@ -15,10 +16,10 @@ impl Probe {
         let mut secret = [0u8; 24];
         SystemRandom::new()
             .fill(&mut secret)
-            .map_err(|_| "Нет источника случайных данных")?;
+            .map_err(|_| tr("Нет источника случайных данных"))?;
         let port = std::net::TcpListener::bind(("127.0.0.1", 0))
             .and_then(|l| l.local_addr())
-            .map_err(|_| "Нет свободного порта")?
+            .map_err(|_| tr("Нет свободного порта"))?
             .port();
         Ok(Self {
             port,
@@ -100,7 +101,7 @@ pub fn latency(node: &Node, dns: &str) -> Option<i64> {
 }
 fn trial<T>(node: &Node, dns: &str, run: fn(&Probe) -> Option<T>) -> Result<T, String> {
     if !crate::generator::supported_node(node) || !crate::generator::valid_dns(dns) {
-        return Err("Проверьте TLS и DNS".into());
+        return Err(tr("Проверьте TLS и DNS").into());
     }
     let probe = Probe::new()?;
     let mut cfg = crate::generator::generate_singbox_config(
@@ -123,11 +124,11 @@ fn trial<T>(node: &Node, dns: &str, run: fn(&Probe) -> Option<T>) -> Result<T, S
             break;
         }
         if super::ports::owned(probe.port, engine.child.id()) {
-            return run(&probe).ok_or_else(|| "Нет ответа от сервера или узла проверки".into());
+            return run(&probe).ok_or_else(|| tr("Нет ответа от сервера или узла проверки").into());
         }
         thread::sleep(Duration::from_millis(60));
     }
-    Err("Ядро не открыло порт теста".into())
+    Err(tr("Ядро не открыло порт теста").into())
 }
 pub fn network() -> Vec<(u64, u32)> {
     use windows_sys::Win32::NetworkManagement::IpHelper::*;

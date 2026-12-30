@@ -1,4 +1,5 @@
 package com.eroid.vpn.core
+import com.eroid.vpn.tr
 
 import android.content.Intent
 import android.net.Uri
@@ -44,8 +45,8 @@ class UpdateClient(private val host:ComponentActivity){
         private set
     var ready by mutableStateOf(false)
         private set
-    var message by mutableStateOf("Загружаем только подписанные сборки. Установку подтверждаете вы.")
-        private set
+    private var messageKey by mutableStateOf("Загружаем только подписанные сборки. Установку подтверждаете вы.")
+    val message:String get()=tr(messageKey)
     private val url="https://github.com/puka-21/eroid-vpn/releases"
     private val client=OkHttpClient.Builder().callTimeout(15,TimeUnit.MINUTES).followSslRedirects(false).build()
     private val folder=File(host.cacheDir,"updates")
@@ -81,7 +82,7 @@ class UpdateClient(private val host:ComponentActivity){
     fun check(){
         if(busy||ready)return
         busy=true
-        message="Проверяем GitHub…"
+        messageKey="Проверяем GitHub…"
         host.lifecycleScope.launch {
             try {
                 val hash=withContext(Dispatchers.IO){
@@ -105,9 +106,9 @@ class UpdateClient(private val host:ComponentActivity){
                 }
                 expected=hash
                 ready=hash!=null
-                message=if(ready)"Обновление проверено и готово к установке" else "Установлена актуальная версия"
+                messageKey=if(ready)"Обновление проверено и готово к установке" else "Установлена актуальная версия"
             }catch(e:CancellationException){throw e}
-            catch(_:Exception){message="Не удалось загрузить или проверить обновление. Установка отменена."}
+            catch(_:Exception){messageKey="Не удалось загрузить или проверить обновление. Установка отменена."}
             finally{busy=false}
         }
     }
@@ -118,14 +119,14 @@ class UpdateClient(private val host:ComponentActivity){
             try{
                 withContext(Dispatchers.IO){validate(file,requireNotNull(expected))}
                 if(Build.VERSION.SDK_INT>=26 && !host.packageManager.canRequestPackageInstalls()){
-                    message="Разрешите установку и нажмите «Установить обновление» ещё раз."
+                    messageKey="Разрешите установку и нажмите «Установить обновление» ещё раз."
                     host.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+host.packageName)))
                 }else {
                     val uri=FileProvider.getUriForFile(host,host.packageName+".updates",file)
                     host.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
                 }
-            }catch(_:Exception){message="Не удалось проверить APK или открыть установщик."}
+            }catch(_:Exception){messageKey="Не удалось проверить APK или открыть установщик."}
             finally{busy=false}
         }
     }

@@ -1,4 +1,5 @@
 package com.eroid.vpn.model
+import com.eroid.vpn.tr
 
 import com.google.gson.annotations.SerializedName
 import java.io.Serializable
@@ -70,8 +71,13 @@ enum class AppTheme(val displayName: String) {
     TOKYO("Tokyo Night")
 }
 
-enum class TrafficMode(val title: String) {
-    ALL("Весь трафик"), APPS("Приложения"), SITES("Сайты")
+enum class TrafficMode {
+    ALL, APPS, SITES;
+    val title:String get()=when(this){
+        ALL->tr("Весь трафик")
+        APPS->tr("Приложения")
+        SITES->tr("Сайты")
+    }
 }
 
 data class Traffic(
@@ -83,8 +89,8 @@ data class Traffic(
 ) : Serializable {
     val summary: String get() = when (mode) {
         TrafficMode.ALL -> mode.title
-        TrafficMode.APPS -> if (exclude) "Кроме приложений · ${apps.size}" else "Только приложения · ${apps.size}"
-        TrafficMode.SITES -> "Только сайты · ${sites.size}"
+        TrafficMode.APPS -> if (exclude) tr("Кроме приложений · {0}", apps.size) else tr("Только приложения · {0}", apps.size)
+        TrafficMode.SITES -> tr("Только сайты · {0}", sites.size)
     }
 
     val empty: Boolean get() = when (mode) {

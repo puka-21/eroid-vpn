@@ -1,4 +1,5 @@
 package com.eroid.vpn.core
+import com.eroid.vpn.tr
 
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -69,8 +70,8 @@ internal object NetworkCheck {
         val tcp=time(probe,false)
         val udp=time(probe,true)
         val tls=probe.latency()
-        fun show(ms:Long?)=ms?.let{"$it мс"}?:"нет ответа"
-        val dnsResult=if(tcp!=null || udp!=null)"получен ответ" else "не подтверждён"
+        fun show(ms:Long?)=ms?.let{tr("{0} мс", it)}?:tr("нет ответа")
+        val dnsResult=if(tcp!=null || udp!=null)tr("получен ответ") else tr("не подтверждён")
         return "TCP · ${show(tcp)}\nUDP · ${show(udp)}\nDNS · $dnsResult\nTLS / HTTPS · ${show(tls)}"
     }
 }

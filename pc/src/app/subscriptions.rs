@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::tr;
 use crate::types::{Node, Subscription};
 use std::ops::Range;
 
@@ -26,7 +27,7 @@ impl Subscription {
         format!(
             "{} · {}",
             i + 1,
-            host.as_deref().unwrap_or("Локальный профиль")
+            host.as_deref().unwrap_or(tr("Локальный профиль"))
         )
     }
 }
@@ -153,13 +154,13 @@ impl AppSettings {
                 self.subscriptions[i].announce = data.announce;
                 self.subscriptions[i].error = data
                     .max_devices_reached
-                    .then(|| "Провайдер сообщил о лимите устройств.".to_string());
+                    .then(|| tr("Провайдер сообщил о лимите устройств.").to_string());
             }
             Err(error) => {
                 // ureq errors may include the full private subscription URL.
                 let sub = &mut self.subscriptions[i];
                 sub.error = Some(if error.starts_with("HTTP request failed") {
-                    "Не удалось загрузить подписку. Проверьте ссылку и соединение.".into()
+                    tr("Не удалось загрузить подписку. Проверьте ссылку и соединение.").into()
                 } else {
                     error
                 });
@@ -256,15 +257,16 @@ impl VpnApp {
         for sub in &mut self.settings.subscriptions {
             if sub.loading {
                 sub.loading = false;
-                sub.error = Some("Загрузка прервана".to_owned());
+                sub.error = Some(tr("Загрузка прервана").to_owned());
             }
             if sub.error.is_some() {
                 failed += 1;
             }
         }
         if failed > 0 && self.current_screen != ViewScreen::Subscription {
-            self.error_banner = Some(format!(
-                "Ошибок загрузки: {failed}. Подробности в разделе «Подписки»."
+            self.error_banner = Some(crate::i18n::message(
+                "Ошибок загрузки: {0}. Подробности в разделе «Подписки».",
+                &[format!("{}", failed)],
             ));
         }
         if self.subs.changed {
@@ -285,9 +287,9 @@ impl VpnApp {
             .add_enabled(
                 enabled,
                 egui::Button::new(if busy {
-                    "Загрузка…"
+                    tr("Загрузка…")
                 } else {
-                    "Обновить все"
+                    tr("Обновить все")
                 }),
             )
             .clicked()
@@ -299,10 +301,13 @@ impl VpnApp {
 
     pub(super) fn render_subscription(&mut self, ui: &mut egui::Ui, c: &ThemeColors) {
         ui.horizontal_wrapped(|ui| {
-            ui.label(title("Подписки", 21.));
+            ui.label(title(tr("Подписки"), 21.));
             self.refresh_button(ui);
             if ui
-                .button(format!("Серверы ({})", self.settings.nodes.len()))
+                .button(crate::i18n::message(
+                    "Серверы ({0})",
+                    &[format!("{}", self.settings.nodes.len())],
+                ))
                 .clicked()
             {
                 self.subs.filter = None;
@@ -313,9 +318,9 @@ impl VpnApp {
         let busy = self.subs.busy();
         panel(c, 18.).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(title("Добавить подписки", 16.));
+            ui.label(title(tr("Добавить подписки"), 16.));
             ui.label(
-                RichText::new("HTTPS-подписка, QR или ссылки по одной на строку. Поддерживаются Hysteria 2, VLESS, VMess, TUIC, Shadowsocks и другие протоколы.")
+                RichText::new(tr("HTTPS-подписка, QR или ссылки по одной на строку. Поддерживаются Hysteria 2, VLESS, VMess, TUIC, Shadowsocks и другие протоколы."))
                     .color(c.text_secondary),
             );
             egui::ScrollArea::vertical()
@@ -334,19 +339,19 @@ impl VpnApp {
                 if ui
                     .add_enabled(
                         enabled,
-                        egui::Button::new(title("Добавить", 14.).color(c.accent)),
+                        egui::Button::new(title(tr("Добавить"), 14.).color(c.accent)),
                     )
                     .clicked()
                 {
                     if self.subs.input.len() > 2_097_152 || self.subs.input.lines().count() > 4096 {
-                        self.subs.message = Some("Слишком большой список".into());
+                        self.subs.message = Some(tr("Слишком большой список").into());
                         return;
                     }
                     let added = self.settings.add_sources(&self.subs.input);
                     if added.is_empty() {
-                        self.subs.message = Some("Эти подписки уже есть в списке.".into());
+                        self.subs.message = Some(tr("Эти подписки уже есть в списке.").into());
                     } else {
-                        self.subs.message = Some(format!("Добавлено: {}", added.len()));
+                        self.subs.message = Some(crate::i18n::message("Добавлено: {0}",&[format!("{}", added.len())]));
                         self.subs.input.clear();
                         self.search_query.clear();
                         self.subs.filter = None;
@@ -355,13 +360,13 @@ impl VpnApp {
                     }
                 }
                 if ui
-                    .add_enabled(!busy, egui::Button::new("QR из файла"))
+                    .add_enabled(!busy, egui::Button::new(tr("QR из файла")))
                     .clicked()
                 {
                     self.read_qr(false);
                 }
                 if ui
-                    .add_enabled(!busy, egui::Button::new("QR из буфера"))
+                    .add_enabled(!busy, egui::Button::new(tr("QR из буфера")))
                     .clicked()
                 {
                     self.read_qr(true);
@@ -379,15 +384,15 @@ impl VpnApp {
                 ui.set_width(ui.available_width());
                 ui.label(title(sub.label(i), 16.));
                 if sub.url.starts_with("https://") {
-                    ui.label(RichText::new("HWID нужен только для привязки у провайдера. Если заполнить поле, значение уйдёт в X-HWID при обновлении этой подписки. Пустое поле отключает отправку.").color(c.text_secondary));
+                    ui.label(RichText::new(tr("HWID нужен только для привязки у провайдера. Если заполнить поле, значение уйдёт в X-HWID при обновлении этой подписки. Пустое поле отключает отправку.")).color(c.text_secondary));
                     ui.horizontal_wrapped(|ui| {
                         let mut value = sub.hwid.clone();
-                        if ui.add_enabled(!busy,egui::TextEdit::singleline(&mut value).hint_text("HWID (необязательно)").password(true)).changed()
+                        if ui.add_enabled(!busy,egui::TextEdit::singleline(&mut value).hint_text(tr("HWID (необязательно)")).password(true)).changed()
                             && crate::parser::valid_hwid(&value) {
                             sub.hwid = value;
                             changed_id = true;
                         }
-                        if !sub.hwid.is_empty() && ui.add_enabled(!busy,egui::Button::new("Отключить отправку HWID")).clicked() {
+                        if !sub.hwid.is_empty() && ui.add_enabled(!busy,egui::Button::new(tr("Отключить отправку HWID"))).clicked() {
                             sub.hwid.clear();
                             changed_id = true;
                         }
@@ -395,14 +400,14 @@ impl VpnApp {
                 }
                 if let Some(q)=&sub.quota { ui.colored_label(c.accent,q.label()); }
                 if sub.loading {
-                    ui.colored_label(c.accent, "Загрузка…");
+                    ui.colored_label(c.accent, tr("Загрузка…"));
                 }
                 if let Some(msg) = &sub.error {
                     ui.colored_label(c.danger, msg);
                     if sub.node_count > 0 {
                         ui.colored_label(
                             c.text_secondary,
-                            "Оставлены серверы с последнего успешного обновления.",
+                            tr("Оставлены серверы с последнего успешного обновления."),
                         );
                     }
                 } else if let Some(ann) = &sub.announce {
@@ -412,7 +417,7 @@ impl VpnApp {
                     if ui
                         .add_enabled(
                             sub.node_count > 0,
-                            egui::Button::new(format!("Серверы ({})", sub.node_count)),
+                            egui::Button::new(crate::i18n::message("Серверы ({0})",&[format!("{}", sub.node_count)])),
                         )
                         .clicked()
                     {
@@ -421,24 +426,24 @@ impl VpnApp {
                         self.current_screen = ViewScreen::Servers;
                     }
                     if self.subs.confirm_remove == Some(i) {
-                        ui.colored_label(c.warning, "Удалить подписку и её серверы?");
-                        if ui.button("Да, удалить").clicked() {
+                        ui.colored_label(c.warning, tr("Удалить подписку и её серверы?"));
+                        if ui.button(tr("Да, удалить")).clicked() {
                             remove = Some(i);
                         }
-                        if ui.button("Отмена").clicked() {
+                        if ui.button(tr("Отмена")).clicked() {
                             self.subs.confirm_remove = None;
                         }
                     } else {
                         if !sub.url.is_empty() {
                             if ui
-                                .add_enabled(!busy, egui::Button::new("Обновить"))
+                                .add_enabled(!busy, egui::Button::new(tr("Обновить")))
                                 .clicked()
                             {
                                 refresh = Some(i);
                             }
                             if ui
-                                .button("Копировать")
-                                .on_hover_text("Скопировать ссылку на подписку")
+                                .button(tr("Копировать"))
+                                .on_hover_text(tr("Скопировать ссылку на подписку"))
                                 .clicked()
                             {
                                 ui.output_mut(|o| o.copied_text = sub.url.clone());
@@ -447,7 +452,7 @@ impl VpnApp {
                         if ui
                             .add_enabled(
                                 !busy,
-                                egui::Button::new(RichText::new("Удалить").color(c.danger)),
+                                egui::Button::new(RichText::new(tr("Удалить")).color(c.danger)),
                             )
                             .clicked()
                         {

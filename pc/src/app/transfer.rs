@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::tr;
 use crate::types::Traffic;
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Read, os::windows::ffi::OsStringExt};
@@ -234,9 +235,9 @@ fn choose(save: bool, image: bool) -> Result<Option<PathBuf>, String> {
         }
     }
     let filters: Vec<_> = if image {
-        "Изображения\0*.png;*.jpg;*.jpeg;*.bmp\0\0"
+        tr("Изображения\0*.png;*.jpg;*.jpeg;*.bmp\0\0")
     } else {
-        "Настройки EROID\0*.json\0\0"
+        tr("Настройки EROID\0*.json\0\0")
     }
     .encode_utf16()
     .collect();
@@ -268,7 +269,7 @@ fn choose(save: bool, image: bool) -> Result<Option<PathBuf>, String> {
             return if CommDlgExtendedError() == 0 {
                 Ok(None)
             } else {
-                Err("Не удалось открыть диалог выбора файла.".into())
+                Err(tr("Не удалось открыть диалог выбора файла.").into())
             };
         }
     }
@@ -279,16 +280,16 @@ fn choose(save: bool, image: bool) -> Result<Option<PathBuf>, String> {
 fn qr_file(path: &std::path::Path) -> Result<image::GrayImage, String> {
     let reader = image::ImageReader::open(path)
         .and_then(|r| r.with_guessed_format())
-        .map_err(|_| "Ошибка чтения изображения")?;
+        .map_err(|_| tr("Ошибка чтения изображения"))?;
     let (w, h) = reader
         .into_dimensions()
-        .map_err(|_| "Нужен PNG, JPEG или BMP")?;
+        .map_err(|_| tr("Нужен PNG, JPEG или BMP"))?;
     if u64::from(w) * u64::from(h) > 25_000_000 {
-        return Err("Слишком большое изображение. Обрежьте его вокруг кода.".into());
+        return Err(tr("Слишком большое изображение. Обрежьте его вокруг кода.").into());
     }
     image::open(path)
         .map(qr_luma)
-        .map_err(|_| "Не удалось открыть изображение".into())
+        .map_err(|_| tr("Не удалось открыть изображение").into())
 }
 fn qr_luma(image: image::DynamicImage) -> image::GrayImage {
     if image.width().max(image.height()) > 2304 {
@@ -314,7 +315,7 @@ fn decode_qr(mut gray: image::GrayImage) -> Result<String, String> {
         }
         image::imageops::invert(&mut gray);
     }
-    Err("QR-код с поддерживаемой ссылкой не найден".into())
+    Err(tr("QR-код с поддерживаемой ссылкой не найден").into())
 }
 fn qr_image(path: Option<PathBuf>) -> Result<String, String> {
     let gray = if let Some(path) = path {
@@ -322,13 +323,13 @@ fn qr_image(path: Option<PathBuf>) -> Result<String, String> {
     } else {
         let data = arboard::Clipboard::new()
             .and_then(|mut c| c.get_image())
-            .map_err(|_| "Скопируйте изображение QR-кода в буфер обмена")?;
+            .map_err(|_| tr("Скопируйте изображение QR-кода в буфер обмена"))?;
         let img = image::RgbaImage::from_raw(
             data.width as u32,
             data.height as u32,
             data.bytes.into_owned(),
         )
-        .ok_or("Ошибка чтения изображения")?;
+        .ok_or(tr("Ошибка чтения изображения"))?;
         qr_luma(image::DynamicImage::ImageRgba8(img))
     };
     decode_qr(gray)
@@ -360,7 +361,7 @@ impl VpnApp {
         };
         let (tx, rx) = channel();
         self.transfer.qr = Some(rx);
-        self.subs.message = Some("Распознавание…".into());
+        self.subs.message = Some(tr("Распознавание…").into());
         thread::spawn(move || {
             let _ = tx.send(qr_image(path));
         });
@@ -370,7 +371,7 @@ impl VpnApp {
         let result = match rx.try_recv() {
             Ok(v) => v,
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(_) => Err("Ошибка чтения QR-кода".into()),
+            Err(_) => Err(tr("Ошибка чтения QR-кода").into()),
         };
         self.transfer.qr = None;
         self.subs.message = Some(match result {
@@ -383,7 +384,7 @@ impl VpnApp {
                         self.subs.input.push_str(link);
                     }
                 }
-                "Проверьте ссылку и нажмите «Добавить».".into()
+                tr("Проверьте ссылку и нажмите «Добавить».").into()
             }
             Err(e) => e,
         });
@@ -396,30 +397,33 @@ impl VpnApp {
             let backup = Backup::from_settings(&self.settings, self.transfer.include);
             let data = serde_json::to_vec_pretty(&backup).map_err(|e| e.to_string())?;
             if Backup::parse(&data).is_none() {
-                return Err("Проверьте DNS и правила. Размер файла ограничен 1 МБ.".into());
+                return Err(tr("Проверьте DNS и правила. Размер файла ограничен 1 МБ.").into());
             }
             fs::write(path, data).map_err(|e| e.to_string())?;
             self.transfer.include = false;
-            Ok(Some(format!("Сохранено. Ссылок — {}", backup.links.len())))
+            Ok(Some(crate::i18n::message(
+                "Сохранено. Ссылок — {0}",
+                &[format!("{}", backup.links.len())],
+            )))
         } else {
             let mut bytes = Vec::new();
             fs::File::open(path)
                 .and_then(|f| f.take((LIMIT + 1) as u64).read_to_end(&mut bytes))
                 .map_err(|e| e.to_string())?;
             self.transfer.draft =
-                Some(Backup::parse(&bytes).ok_or("Нужен файл настроек EROID до 1 МБ.")?);
+                Some(Backup::parse(&bytes).ok_or(tr("Нужен файл настроек EROID до 1 МБ."))?);
             Ok(None)
         }
     }
     pub(super) fn transfer_panel(&mut self, ui: &mut egui::Ui, c: &ThemeColors) {
         panel(c,18.).show(ui,|ui|{
             ui.set_width(ui.available_width());
-            ui.label(title("Перенос настроек",16.));
-            ui.label(RichText::new("Тема, DNS и правила для Windows и Android. Программы и системные параметры переносятся между ПК.").color(c.text_secondary));
-            ui.checkbox(&mut self.transfer.include,"Включить ссылки подписок");
-            if self.transfer.include{ui.colored_label(c.warning,"Ссылки с ключами сохраняются без шифрования. Сырые конфигурации и кэш серверов не переносятся.");}
+            ui.label(title(tr("Перенос настроек"),16.));
+            ui.label(RichText::new(tr("Тема, DNS и правила для Windows и Android. Программы и системные параметры переносятся между ПК.")).color(c.text_secondary));
+            ui.checkbox(&mut self.transfer.include,tr("Включить ссылки подписок"));
+            if self.transfer.include{ui.colored_label(c.warning,tr("Ссылки с ключами сохраняются без шифрования. Сырые конфигурации и кэш серверов не переносятся."));}
             ui.horizontal_wrapped(|ui|{
-                for (label,save) in [("Экспорт",true),("Импорт",false)]{
+                for (label,save) in [(tr("Экспорт"),true),(tr("Импорт"),false)]{
                     if ui.add_enabled(!self.subs.busy(),egui::Button::new(label)).clicked(){
                         self.transfer.draft=None;
                         self.transfer.message=self.transfer_file(save).unwrap_or_else(Some);
@@ -427,18 +431,18 @@ impl VpnApp {
                 }
             });
             if let Some(d)=&self.transfer.draft{
-                ui.label(format!("Сайтов — {}, ссылок — {}. Тема, DNS и правила изменятся. Новые ссылки загрузятся после подтверждения. Используйте только доверенные файлы.",d.sites.len(),d.links.len()));
+                ui.label(crate::i18n::message("Сайтов — {0}, ссылок — {1}. Тема, DNS и правила изменятся. Новые ссылки загрузятся после подтверждения. Используйте только доверенные файлы.",&[format!("{}", d.sites.len()), format!("{}", d.links.len())]));
                 ui.horizontal_wrapped(|ui|{
-                    if ui.add_enabled(!self.subs.busy(),egui::Button::new("Применить")).clicked(){
+                    if ui.add_enabled(!self.subs.busy(),egui::Button::new(tr("Применить"))).clicked(){
                         let added=self.transfer.draft.take().unwrap().apply(&mut self.settings);
                         self.desktop.sync_minimize(self.settings.minimize_to_tray);
                         self.save_settings();
                         self.syntax_check_result=None;
                         apply_theme_to_ctx(ui.ctx(),self.settings.theme);
-                        self.transfer.message=Some(format!("Готово. Новых подписок — {}. Изменения применятся при следующем подключении.",added.len()));
+                        self.transfer.message=Some(crate::i18n::message("Готово. Новых подписок — {0}. Изменения применятся при следующем подключении.",&[format!("{}", added.len())]));
                         self.load_sources(added);
                     }
-                    if ui.button("Отмена").clicked(){self.transfer.draft=None;}
+                    if ui.button(tr("Отмена")).clicked(){self.transfer.draft=None;}
                 });
             }
             if let Some(msg)=&self.transfer.message{ui.colored_label(c.text_secondary,msg);}

@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::tr;
 use egui::{pos2, vec2, Align2, FontId, Rect, Sense};
 use std::time::Instant;
 use windows_sys::Win32::NetworkManagement::IpHelper::{
@@ -80,9 +81,13 @@ impl Session {
 
 pub(super) fn speed(value: Option<u64>) -> String {
     match value {
-        Some(v) if v >= 1048576 => format!("{:.1} МБ/с", v as f64 / 1048576.),
-        Some(v) if v >= 1024 => format!("{:.1} КБ/с", v as f64 / 1024.),
-        Some(v) => format!("{v} Б/с"),
+        Some(v) if v >= 1048576 => {
+            crate::i18n::message("{0} МБ/с", &[format!("{:.1}", v as f64 / 1048576.)])
+        }
+        Some(v) if v >= 1024 => {
+            crate::i18n::message("{0} КБ/с", &[format!("{:.1}", v as f64 / 1024.)])
+        }
+        Some(v) => crate::i18n::message("{0} Б/с", &[format!("{}", v)]),
         None => "—".to_owned(),
     }
 }
@@ -94,10 +99,10 @@ impl VpnApp {
         ui.painter()
             .hline(r.x_range(), y, Stroke::new(1.0_f32, c.border));
         for (i, (page, kind, label)) in [
-            (ViewScreen::Main, Icon::Home, "Главная"),
-            (ViewScreen::Servers, Icon::Servers, "Серверы"),
-            (ViewScreen::Protection, Icon::Route, "Маршруты"),
-            (ViewScreen::Settings, Icon::Gear, "Настройки"),
+            (ViewScreen::Main, Icon::Home, tr("Главная")),
+            (ViewScreen::Servers, Icon::Servers, tr("Серверы")),
+            (ViewScreen::Protection, Icon::Route, tr("Маршруты")),
+            (ViewScreen::Settings, Icon::Gear, tr("Настройки")),
         ]
         .into_iter()
         .enumerate()
@@ -149,7 +154,7 @@ impl VpnApp {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.;
             if self.current_screen != ViewScreen::Main
-                && header_button(ui, c, Icon::Back, "На главную", false).clicked()
+                && header_button(ui, c, Icon::Back, tr("На главную"), false).clicked()
             {
                 self.current_screen = ViewScreen::Main;
             }
@@ -157,11 +162,11 @@ impl VpnApp {
                 self.current_screen = ViewScreen::Main;
             }
             ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                if header_button(ui, c, Icon::Add, "Добавить подписку", false).clicked()
+                if header_button(ui, c, Icon::Add, tr("Добавить подписку"), false).clicked()
                 {
                     self.current_screen = ViewScreen::Subscription;
                 }
-                if header_button(ui, c, Icon::Scan, "Открыть QR-код из файла", false).clicked()
+                if header_button(ui, c, Icon::Scan, tr("Открыть QR-код из файла"), false).clicked()
                 {
                     self.current_screen = ViewScreen::Subscription;
                     self.read_qr(false);
@@ -173,14 +178,14 @@ impl VpnApp {
         ui.columns(2, |cols| {
             for (col, mode, label, kind) in [
                 (0, RunMode::Tun, "VPN (TUN)", Icon::Windows),
-                (1, RunMode::Proxy, "Прокси", Icon::Globe),
+                (1, RunMode::Proxy, tr("Прокси"), Icon::Globe),
             ] {
                 let active = self.settings.mode == mode;
                 if mode_tile(&mut cols[col], c, label, kind, active).clicked() && !active {
                     if mode == RunMode::Proxy
                         && self.settings.core_config.traffic.mode != TrafficMode::All
                     {
-                        self.error_banner=Some("Для прокси выберите «Весь трафик». Настройки приложений и сайтов сохранятся.".into());
+                        self.error_banner=Some(tr("Для прокси выберите «Весь трафик». Настройки приложений и сайтов сохранятся.").into());
                     self.open_traffic();
                     return;
                     }
@@ -218,11 +223,11 @@ impl VpnApp {
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(if blocked {
-                "Снять блокировку"
+                tr("Снять блокировку")
             } else if running {
-                "Отключить"
+                tr("Отключить")
             } else {
-                "Подключить"
+                tr("Подключить")
             });
         p.rect_filled(r, 22., c.surface);
         if self.settings.theme == AppTheme::Glass {
@@ -242,15 +247,15 @@ impl VpnApp {
         let recovering = self.recovery.as_ref().is_some_and(|v| v.recovering());
         let backup = self.recovery.as_ref().is_some_and(|v| v.backup());
         let status = if self.features.auto.is_some() {
-            "ВЫБОР СЕРВЕРА"
+            tr("ВЫБОР СЕРВЕРА")
         } else if recovering {
-            "ПЕРЕПОДКЛЮЧЕНИЕ"
+            tr("ПЕРЕПОДКЛЮЧЕНИЕ")
         } else if blocked {
-            "ТРАФИК ЗАБЛОКИРОВАН"
+            tr("ТРАФИК ЗАБЛОКИРОВАН")
         } else if running {
-            "ПОДКЛЮЧЕНО"
+            tr("ПОДКЛЮЧЕНО")
         } else {
-            "ОТКЛЮЧЕНО"
+            tr("ОТКЛЮЧЕНО")
         };
         let tint = if blocked {
             c.danger
@@ -331,24 +336,24 @@ impl VpnApp {
             .nodes
             .get(self.settings.selected_idx.unwrap_or(0));
         let detail = if backup && running {
-            "Подключён резервный сервер"
+            tr("Подключён резервный сервер")
         } else if blocked {
-            "Снять блокировку"
+            tr("Снять блокировку")
         } else if running {
             if self.session.mode != Some(self.settings.mode)
                 || self.traffic.active.as_ref() != Some(&self.settings.core_config.traffic)
                 || !selected.is_some_and(|n| display_name(&n.name) == self.session.name)
             {
-                "Для смены профиля переподключитесь"
+                tr("Для смены профиля переподключитесь")
             } else if self.session.mode == Some(RunMode::Proxy) {
-                "Системный прокси активен"
+                tr("Системный прокси активен")
             } else {
-                "Туннель активен"
+                tr("Туннель активен")
             }
         } else if selected.is_none() {
-            "Добавьте подписку для подключения"
+            tr("Добавьте подписку для подключения")
         } else {
-            "Нажмите, чтобы подключиться"
+            tr("Нажмите, чтобы подключиться")
         };
         if !compact {
             p.text(
@@ -418,13 +423,13 @@ impl VpnApp {
             (
                 r.left() + 22.,
                 Align2::LEFT_CENTER,
-                "↓  Входящий",
+                tr("↓  Входящий"),
                 rates.map(|s| s.0),
             ),
             (
                 r.right() - 22.,
                 Align2::RIGHT_CENTER,
-                "↑  Исходящий",
+                tr("↑  Исходящий"),
                 rates.map(|s| s.1),
             ),
         ] {
@@ -464,13 +469,28 @@ impl VpnApp {
                 }
                 let n = self.settings.core_config.custom_rules.len();
                 if self.settings.core_config.traffic.mode == TrafficMode::All && n > 0 {
-                    ui.small(format!("Правил · {n}"));
+                    ui.small(crate::i18n::message("Правил · {0}", &[format!("{}", n)]));
                 }
                 if self.settings.mode == RunMode::Proxy {
-                    ui.small(format!(
+                    let addr = format!(
                         "127.0.0.1:{}",
                         self.runner.current_port().unwrap_or(self.settings.port)
-                    ));
+                    );
+                    if ui
+                        .small_button(&addr)
+                        .on_hover_text(tr("Копировать адрес"))
+                        .clicked()
+                    {
+                        ui.output_mut(|o| o.copied_text = addr);
+                        self.features.copied_at = Some(std::time::Instant::now());
+                    }
+                    if self
+                        .features
+                        .copied_at
+                        .is_some_and(|t| t.elapsed().as_secs() < 2)
+                    {
+                        ui.small(tr("Скопировано"));
+                    }
                 }
             });
         }
@@ -479,9 +499,9 @@ impl VpnApp {
             return;
         }
         ui.horizontal(|ui| {
-            ui.label(title("Профили", 17.));
+            ui.label(title(tr("Профили"), 17.));
             ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                let more = header_button(ui, c, Icon::More, "Управление профилями", false);
+                let more = header_button(ui, c, Icon::More, tr("Управление профилями"), false);
                 let id = ui.make_persistent_id("profiles-menu");
                 if more.clicked() {
                     ui.memory_mut(|m| m.toggle_popup(id));
@@ -495,9 +515,9 @@ impl VpnApp {
                         ui.set_min_width(204.);
                         if ui
                             .button(if running {
-                                "Пинг текущего VPN"
+                                tr("Пинг текущего VPN")
                             } else {
-                                "Пинг выбранного через VPN"
+                                tr("Пинг выбранного через VPN")
                             })
                             .clicked()
                             && self.pings_left == 0
@@ -505,18 +525,18 @@ impl VpnApp {
                         {
                             self.start_ping(false);
                         }
-                        if ui.button("Управление подписками").clicked() {
+                        if ui.button(tr("Управление подписками")).clicked() {
                             self.current_screen = ViewScreen::Subscription;
                         }
-                        if ui.button("Маршрутизация").clicked() {
+                        if ui.button(tr("Маршрутизация")).clicked() {
                             self.current_screen = ViewScreen::Protection;
                         }
-                        if ui.button("Журнал").clicked() {
+                        if ui.button(tr("Журнал")).clicked() {
                             self.current_screen = ViewScreen::Logs;
                         }
                     },
                 );
-                if header_button(ui, c, Icon::Refresh, "Обновить все подписки", false).clicked()
+                if header_button(ui, c, Icon::Refresh, tr("Обновить все подписки"), false).clicked()
                 {
                     self.load_sources(0..self.settings.subscriptions.len());
                 }
@@ -530,8 +550,8 @@ impl VpnApp {
                 ui,
                 c,
                 Icon::Add,
-                "Добавить подписку",
-                "Ссылка, QR-код или изображение",
+                tr("Добавить подписку"),
+                tr("Ссылка, QR-код или изображение"),
             )
             .clicked()
             {
@@ -556,9 +576,11 @@ impl VpnApp {
                 url::Url::parse(&sub.url)
                     .ok()
                     .and_then(|u| u.host_str().map(str::to_owned))
-                    .unwrap_or_else(|| format!("Личный профиль {}", i + 1))
+                    .unwrap_or_else(|| {
+                        crate::i18n::message("Личный профиль {0}", &[format!("{}", i + 1)])
+                    })
             } else {
-                format!("Личный профиль {}", i + 1)
+                crate::i18n::message("Личный профиль {0}", &[format!("{}", i + 1)])
             };
             single_line(
                 p,
@@ -572,10 +594,9 @@ impl VpnApp {
                 p,
                 r.left_center() + vec2(33., 11.),
                 r.width() - 72.,
-                &sub.quota
-                    .as_ref()
-                    .map(|q| q.label())
-                    .unwrap_or_else(|| format!("Серверов — {}", sub.node_count)),
+                &sub.quota.as_ref().map(|q| q.label()).unwrap_or_else(|| {
+                    crate::i18n::message("Серверов — {0}", &[format!("{}", sub.node_count)])
+                }),
                 FontId::proportional(13.),
                 c.text_secondary,
             );
@@ -596,9 +617,9 @@ impl VpnApp {
                 if sub.node_count == 0
                     && ui
                         .button(if sub.loading {
-                            "Загрузка…"
+                            tr("Загрузка…")
                         } else {
-                            "Проверить подписку"
+                            tr("Проверить подписку")
                         })
                         .clicked()
                 {

@@ -1,4 +1,5 @@
 package com.eroid.vpn.service
+import com.eroid.vpn.tr
 
 import android.app.Notification
 import android.app.PendingIntent
@@ -65,9 +66,9 @@ class EroidVpnService : VpnService(), PlatformInterface {
         }
         fun diagnostics():String{
             val p=locationProbe?.takeIf{_status.value==VpnStatus.CONNECTED}
-                ?: return "Для проверки TCP, UDP, DNS и TLS подключитесь к серверу."
+                ?: return tr("Для проверки TCP, UDP, DNS и TLS подключитесь к серверу.")
             val result=com.eroid.vpn.core.NetworkCheck.diagnose(p)
-            return if(p===locationProbe && _status.value==VpnStatus.CONNECTED)result else "Подключение изменилось. Повторите проверку."
+            return if(p===locationProbe && _status.value==VpnStatus.CONNECTED)result else tr("Подключение изменилось. Повторите проверку.")
         }
         fun pingActive():Long?{
             val p=locationProbe?.takeIf{_status.value==VpnStatus.CONNECTED}?:return null
@@ -150,13 +151,36 @@ class EroidVpnService : VpnService(), PlatformInterface {
         prev.cancel()
         startJob=scope.launch {
             try {
-                getSystemService(android.app.NotificationManager::class.java).notify(NOTIFICATION_ID,createNotification("Смена сервера…"))
+                getSystemService(android.app.NotificationManager::class.java).notify(NOTIFICATION_ID,createNotification(tr("Смена сервера…")))
                 prev.join()
                 withContext(Dispatchers.IO){ runner.stop() }
                 ensureActive()
                 maintain(target,config)
             }catch(e:CancellationException){throw e}
             catch(_:Exception){engineStopped()}
+        }
+    }
+
+    private var onBackup=false
+
+    override fun onCreate() {
+        super.onCreate()
+        scope.launch {
+            com.eroid.vpn.Languages.revisions.drop(1).collect {
+                if(stopping)return@collect
+                val label=when{
+                    _waiting.value ->tr("Ожидание запуска приложения · VPN выключен")
+                    _status.value==VpnStatus.BLOCKED ->tr("Ядро остановлено. Трафик заблокирован")
+                    _status.value!=VpnStatus.CONNECTED ->return@collect
+                    _localProxy.value!=null ->tr("Прокси на 127.0.0.1 · VPN устройства выключен")
+                    onBackup ->tr("VPN · резервный сервер")
+                    else ->tr("VPN включён")
+                }
+                runCatching {
+                    (application as EroidApplication).createNotificationChannel()
+                    getSystemService(android.app.NotificationManager::class.java).notify(NOTIFICATION_ID,createNotification(label))
+                }
+            }
         }
     }
 
@@ -213,7 +237,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
         _activeTraffic.value = core.traffic
         try {
             (application as EroidApplication).createNotificationChannel()
-            val notification = createNotification(if (watch) "Ожидание запуска приложения · VPN выключен" else "Подключение…")
+            val notification = createNotification(if (watch) tr("Ожидание запуска приложения · VPN выключен") else tr("Подключение…"))
             if (Build.VERSION.SDK_INT >= 34) {
                 startForeground(NOTIFICATION_ID, notification,
                     android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -221,7 +245,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
                 startForeground(NOTIFICATION_ID, notification)
             }
         } catch (e: Exception) {
-            log("Не удалось запустить службу VPN")
+            log(tr("Не удалось запустить службу VPN"))
             stopVpn(failed = true)
             return
         }
@@ -235,7 +259,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
                     waitForLaunch()
                     monitored = emptySet()
                     _waiting.value=false
-                    getSystemService(android.app.NotificationManager::class.java).notify(NOTIFICATION_ID,createNotification("Подключение…"))
+                    getSystemService(android.app.NotificationManager::class.java).notify(NOTIFICATION_ID,createNotification(tr("Подключение…")))
                 }
                 val settings = withContext(Dispatchers.IO) { prefs.loadSettings() }
                 val nodes = settings.subscriptions.flatMap { it.servers }
@@ -245,7 +269,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
                     _latencies.value[n.key()]?.takeIf{it.first>0 && now-it.second in 0L..600000L}?.let{it.first to n}
                 }.minByOrNull{it.first}?.second else null
                 val chosen = measured ?: if (settings.autoBest) {
-                    log("Выбор по задержке TCP…")
+                    log(tr("Выбор по задержке TCP…"))
                     val tester = PingTester()
                     val candidates = nodes.filterNot { it.udpOnly }
                     val results = candidates.chunked(12).flatMap { batch ->
@@ -253,7 +277,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
                     }
                     results.minByOrNull { it.first }?.second ?: nodes.filter{it.udpOnly && (_results.value[it.key()] ?: -1.0)>0}
                         .maxByOrNull{_results.value[it.key()] ?: -1.0} ?: run {
-                        log("Нет ответа по TCP. Замерьте пинг через VPN или выберите сервер вручную.")
+                        log(tr("Нет ответа по TCP. Замерьте пинг через VPN или выберите сервер вручную."))
                         stopVpn(failed=true)
                         return@launch
                     }
@@ -265,10 +289,10 @@ class EroidVpnService : VpnService(), PlatformInterface {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: LinkageError) {
-                log("Ошибка загрузки ядра. Проверьте архитектуру APK.")
+                log(tr("Ошибка загрузки ядра. Проверьте архитектуру APK."))
                 stopVpn(failed = true)
             } catch (e: Exception) {
-                log("Ошибка подключения. Проверьте DNS, профиль и правила VPN.")
+                log(tr("Ошибка подключения. Проверьте DNS, профиль и правила VPN."))
                 stopVpn(failed = true)
             }
         }
@@ -286,7 +310,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
         sessionConfig=core
         sessionNodes=(profiles+node).distinctBy{it.key()}
         val fallback = core.fallback?.let { id -> profiles.firstOrNull { it.key() == id && id != node.key() } }
-        if (core.fallback != null && fallback == null) log("Резервный сервер недоступен или совпадает с основным")
+        if (core.fallback != null && fallback == null) log(tr("Резервный сервер недоступен или совпадает с основным"))
         val monitor = core.reconnect || fallback != null
         var proxySession=if (core.localProxy) _localProxy.value ?: withContext(Dispatchers.IO) {ProxySession.create()} else null
         suspend fun probeBusy(port:Int)=withContext(Dispatchers.IO) {
@@ -327,10 +351,11 @@ class EroidVpnService : VpnService(), PlatformInterface {
             if (started && _status.value != VpnStatus.BLOCKED) {
                 retries=0
                 locationProbe=probe
+                onBackup=current!=node
                 _currentNode.value = current
                 connectedAt = android.os.SystemClock.elapsedRealtime()
                 _status.value = VpnStatus.CONNECTED
-                val label = if (core.localProxy) "Прокси на 127.0.0.1 · VPN устройства выключен" else if (current == node) "VPN включён" else "VPN · резервный сервер"
+                val label = if (core.localProxy) tr("Прокси на 127.0.0.1 · VPN устройства выключен") else if (current == node) tr("VPN включён") else tr("VPN · резервный сервер")
                 getSystemService(android.app.NotificationManager::class.java).notify(NOTIFICATION_ID,createNotification(label))
             } else engineStopped()
             if (!monitor) return
@@ -344,7 +369,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
                     physical = network
                     runCatching { setUnderlyingNetworks(network?.let { arrayOf(it) }) }
                     runner.resetNetwork()
-                    log(if(network == null) "Сеть потеряна. Ждём подключения" else "Сеть изменилась. Восстановление соединений")
+                    log(if(network == null) tr("Сеть потеряна. Ждём подключения") else tr("Сеть изменилась. Восстановление соединений"))
                     next = 0L
                     misses = 0
                 }
@@ -352,7 +377,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
                 val ok = withContext(Dispatchers.IO) { probe.measure(false) != null }
                 if (ok) { failures = 0; misses = 0 } else {
                     misses++
-                    log("Туннель не отвечает на проверку ($misses/2)")
+                    log(tr("Туннель не отвечает на проверку ({0}/2)", misses))
                     if (misses >= 2) break
                     runner.resetNetwork()
                 }
@@ -363,7 +388,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
             if (fallback != null) current = if (current == node) fallback else node
             val seconds = 1L shl failures.coerceAtMost(5)
             failures++
-            log(if (current == node) "Повторное подключение через $seconds с" else "Переход на резерв через $seconds с")
+            log(if (current == node) tr("Повторное подключение через {0} с", seconds) else tr("Переход на резерв через {0} с", seconds))
             delay(seconds*1000)
             _status.value = VpnStatus.CONNECTING
             ++generation
@@ -374,10 +399,10 @@ class EroidVpnService : VpnService(), PlatformInterface {
 
     private fun benchmark(index: Int, latency:Boolean) {
         if (_status.value !in listOf(VpnStatus.DISCONNECTED, VpnStatus.ERROR)) return
-        _measuring.value = "Подготовка…"
+        _measuring.value = tr("Подготовка…")
         (application as EroidApplication).createNotificationChannel()
         try {
-            startForeground(NOTIFICATION_ID,createNotification(if(latency)"Пинг через VPN" else "Проверка скорости"))
+            startForeground(NOTIFICATION_ID,createNotification(if(latency)tr("Пинг через VPN") else tr("Проверка скорости")))
         } catch (_:Exception) { stopVpn(failed=true);return }
         startJob = scope.launch {
             try {
@@ -387,7 +412,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
                     val targets = if (index == -1) nodes else listOfNotNull(nodes.getOrNull(index))
                     for ((i, n) in targets.withIndex()) {
                         ensureActive()
-                        _measuring.value = (if (latency) "Пинг" else "Скорость")+" ${i+1} / ${targets.size}"
+                        _measuring.value = (if (latency) tr("Пинг") else tr("Скорость"))+" ${i+1} / ${targets.size}"
                         val value = try {
                             val test = Probe()
                             activeProbe=test
@@ -412,10 +437,10 @@ class EroidVpnService : VpnService(), PlatformInterface {
         if (stopping) return
         if (vpnInterface == null) { stopVpn(failed = true); return }
         _status.value = VpnStatus.BLOCKED
-        log("Ядро остановлено. Трафик в VPN заблокирован до отключения.")
+        log(tr("Ядро остановлено. Трафик в VPN заблокирован до отключения."))
         runCatching {
             getSystemService(android.app.NotificationManager::class.java).notify(
-                NOTIFICATION_ID, createNotification("Ядро остановлено. Трафик заблокирован"))
+                NOTIFICATION_ID, createNotification(tr("Ядро остановлено. Трафик заблокирован")))
         }
     }
 
@@ -475,7 +500,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
 
     @Synchronized
     override fun openTun(options: TunOptions): Int {
-        check(!stopping) { "VPN остановлен" }
+        check(!stopping) { tr("VPN остановлен") }
         val builder = Builder().setSession("EROID VPN")
         val mtu = if (options.mtu in 1280..9000) options.mtu else 1500
         builder.setMtu(mtu)
@@ -535,7 +560,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
             }
         } catch (_: Exception) {}
 
-        val traffic = checkNotNull(_activeTraffic.value) { "VPN остановлен" }
+        val traffic = checkNotNull(_activeTraffic.value) { tr("VPN остановлен") }
         if (traffic.mode == TrafficMode.APPS && !traffic.exclude) {
             // An empty Android allowlist captures every app. Never establish it.
             var added = 0
@@ -545,11 +570,11 @@ class EroidVpnService : VpnService(), PlatformInterface {
                     builder.addAllowedApplication(id)
                     added++
                 } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
-                    log("Выбранное приложение больше не установлено")
+                    log(tr("Выбранное приложение больше не установлено"))
                 }
             }
-            check(added > 0) { "Выберите установленное приложение для VPN" }
-            log("[EROID] Приложений в VPN — $added")
+            check(added > 0) { tr("Выберите установленное приложение для VPN") }
+            log(tr("[EROID] Приложений в VPN — {0}", added))
         } else {
             builder.addDisallowedApplication(packageName)
             if (traffic.mode == TrafficMode.APPS && traffic.exclude) {
@@ -557,16 +582,16 @@ class EroidVpnService : VpnService(), PlatformInterface {
                     if (id == packageName) continue
                     try { builder.addDisallowedApplication(id) }
                     catch (_: android.content.pm.PackageManager.NameNotFoundException) {
-                        log("Исключённое приложение больше не установлено")
+                        log(tr("Исключённое приложение больше не установлено"))
                     }
                 }
             }
         }
 
-        val pfd = builder.establish() ?: throw IllegalStateException("Не удалось создать VPN интерфейс")
+        val pfd = builder.establish() ?: throw IllegalStateException(tr("Не удалось создать VPN интерфейс"))
         closeTun()
         vpnInterface = pfd
-        log("[EROID] VPN-интерфейс создан")
+        log(tr("[EROID] VPN-интерфейс создан"))
         // libbox duplicates the borrowed descriptor. Android must close the original.
         return pfd.fd
     }
@@ -593,7 +618,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
     override fun autoDetectInterfaceControl(fd: Int) {
         if (_measuring.value != null || _localProxy.value!=null) return
         val ok = protect(fd)
-        check(ok) { "Не удалось защитить сокет ядра" }
+        check(ok) { tr("Не удалось защитить сокет ядра") }
     }
 
     override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
@@ -812,14 +837,14 @@ class EroidVpnService : VpnService(), PlatformInterface {
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .apply {
                 if(canSwitch){
-                    addAction(0,"Назад",action(2,PREVIOUS))
-                    addAction(0,"Вперёд",action(3,NEXT))
+                    addAction(0,tr("Назад"),action(2,PREVIOUS))
+                    addAction(0,tr("Вперёд"),action(3,NEXT))
                 }
             }
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_vpn)
             .setContentIntent(pLaunch)
-            .addAction(0, getString(R.string.disconnect), pStop)
+            .addAction(0, tr("Отключить"), pStop)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()

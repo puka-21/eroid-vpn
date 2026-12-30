@@ -6,14 +6,15 @@ plugins {
 
 android {
     namespace = "com.eroid.vpn"
+    sourceSets.getByName("main").assets.srcDir(rootProject.file("../locales"))
     compileSdk = 35
 
     defaultConfig {
         applicationId = "com.eroid.vpn"
         minSdk = 24
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.8.0"
+        versionCode = 10
+        versionName = "1.8.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -45,6 +46,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {

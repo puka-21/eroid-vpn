@@ -1,9 +1,12 @@
 use super::*;
+use crate::i18n::tr;
 use crate::{geo, runner::probe::Probe, types::Node};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const ACTIONS: [&str; 3] = ["block", "vpn", "direct"];
-const CAPTIONS: [&str; 3] = ["Блокировать", "Через VPN", "Напрямую"];
+fn captions() -> [&'static str; 3] {
+    [tr("Блокировать"), tr("Через VPN"), tr("Напрямую")]
+}
 struct Draft {
     groups: [String; 3],
     expanded: [bool; 3],
@@ -79,10 +82,9 @@ impl Draft {
                 } else {
                     format!(
                         "domain:{}",
-                        traffic::normalize_site(s).ok_or_else(|| format!(
-                            "{} · проверьте строку {}",
-                            CAPTIONS[i],
-                            parts.len() + 1
+                        traffic::normalize_site(s).ok_or_else(|| crate::i18n::message(
+                            "{0} · проверьте строку {1}",
+                            &[format!("{}", captions()[i]), format!("{}", parts.len() + 1)]
                         ))?
                     )
                 };
@@ -104,6 +106,8 @@ impl Draft {
 #[derive(Default)]
 pub(super) struct Features {
     pub section: u8,
+    confirm_reset: bool,
+    pub copied_at: Option<Instant>,
     pub page: Option<(ViewScreen, Instant)>,
     pub probe: Option<Probe>,
     pub samples: std::collections::HashMap<String, (i64, Instant)>,
@@ -191,7 +195,7 @@ impl VpnApp {
                     .map(Node::key)
                     .eq(results.iter().map(|(k, _)| k.clone()))
                 {
-                    self.error_banner = Some("Список обновился. Подключитесь ещё раз.".into())
+                    self.error_banner = Some(tr("Список обновился. Подключитесь ещё раз.").into())
                 } else {
                     // TCP fallback scores are never displayed as end-to-end VPN latency.
                     let measured = self
@@ -218,7 +222,7 @@ impl VpnApp {
                         self.features.skip_once = false;
                     } else {
                         self.error_banner =
-                            Some("Нет ответа по TCP. Выполните «Пинг через VPN» или выберите сервер вручную.".into())
+                            Some(tr("Нет ответа по TCP. Выполните «Пинг через VPN» или выберите сервер вручную.").into())
                     }
                 }
             }
@@ -253,9 +257,9 @@ impl VpnApp {
                     self.features.check = None;
                     self.save_settings();
                     self.features.status = if running {
-                        "Сохранено. Переподключите VPN."
+                        tr("Сохранено. Переподключите VPN.")
                     } else {
-                        "Правила обновлены"
+                        tr("Правила обновлены")
                     }
                     .into();
                 }
@@ -289,11 +293,17 @@ impl VpnApp {
                         {
                             self.settings.options.notified.insert(key, days);
                             let note = if days == 0 {
-                                "срок истёк".into()
+                                tr("срок истёк").into()
                             } else {
-                                format!("осталось не более {days} дн.")
+                                crate::i18n::message(
+                                    "осталось не более {0} дн.",
+                                    &[format!("{}", days)],
+                                )
                             };
-                            alerts.push(format!("Подписка №{} · {note}", i + 1));
+                            alerts.push(crate::i18n::message(
+                                "Подписка №{0} · {1}",
+                                &[format!("{}", i + 1), format!("{}", note)],
+                            ));
                         }
                     }
                 }
@@ -346,21 +356,21 @@ impl VpnApp {
         if self.features.section == 1 {
             panel(c,16.).show(ui,|ui|{
             ui.set_width(ui.available_width());
-            ui.label(title("Автоподключение",16.));
-            ui.label("При запуске программы, пока EROID открыт и разблокирован. Первые запросы могут пройти до подключения.");
+            ui.label(title(tr("Автоподключение"),16.));
+            ui.label(tr("При запуске программы, пока EROID открыт и разблокирован. Первые запросы могут пройти до подключения."));
             let mut changed=false;
             ui.horizontal(|ui|{
                 ui.add(egui::TextEdit::singleline(&mut self.features.trigger).desired_width((ui.available_width()-112.).max(60.)).hint_text("browser.exe"));
-                if ui.button("Добавить").clicked(){
+                if ui.button(tr("Добавить")).clicked(){
                     if let Some(name)=traffic::exe_name(&self.features.trigger){
                         if !self.settings.options.triggers.contains(&name){
                             self.settings.options.triggers.push(name);changed=true;
                         }
                         self.features.trigger.clear();
-                    }else{self.error_banner=Some("Введите имя программы с .exe".into());}
+                    }else{self.error_banner=Some(tr("Введите имя программы с .exe").into());}
                 }
             });
-            if ui.button("Из запущенных программ").clicked(){self.features.processes=traffic::processes();}
+            if ui.button(tr("Из запущенных программ")).clicked(){self.features.processes=traffic::processes();}
             if !self.features.processes.is_empty(){
                 let mut picked=None;
                 egui::ScrollArea::vertical().id_source("triggers").max_height(122.).show(ui,|ui|{
@@ -374,16 +384,16 @@ impl VpnApp {
                 let remove=ui.button(format!("×  {v}")).clicked();changed|=remove;!remove
             });
             if changed{self.features.open=None;self.save_settings();}
-            if ui.checkbox(&mut self.settings.options.reminders,"Напоминать о сроке подписки").changed(){self.features.reminders=None;self.save_settings();}
-            ui.small("В трее за 7, 3 и 1 день и по истечении срока, если провайдер сообщил дату.");
+            if ui.checkbox(&mut self.settings.options.reminders,tr("Напоминать о сроке подписки")).changed(){self.features.reminders=None;self.save_settings();}
+            ui.small(tr("В трее за 7, 3 и 1 день и по истечении срока, если провайдер сообщил дату."));
         });
         } else if self.features.section == 2 {
             panel(c, 16.).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(title("Трафик TUN", 16.));
-                ui.small("Интерфейс туннеля, включая исключения. Дни по UTC.");
+                ui.label(title(tr("Трафик TUN"), 16.));
+                ui.small(tr("Интерфейс туннеля, включая исключения. Дни по UTC."));
                 let today = now() / 86400;
-                for (days, label) in [(1, "Сегодня"), (7, "7 дней"), (30, "30 дней")]
+                for (days, label) in [(1, tr("Сегодня")), (7, tr("7 дней")), (30, tr("30 дней"))]
                 {
                     let [a, b] = self
                         .settings
@@ -392,15 +402,35 @@ impl VpnApp {
                         .iter()
                         .filter(|(d, _)| **d <= today && today - **d < days)
                         .fold([0u64; 2], |[a, b], (_, v)| [a + v[0], b + v[1]]);
-                    ui.label(format!(
-                        "{label}   ↓ {:.2}   ↑ {:.2} МиБ",
-                        a as f64 / 1048576.,
-                        b as f64 / 1048576.
+                    ui.label(crate::i18n::message(
+                        "{0}   ↓ {1}   ↑ {2} МиБ",
+                        &[
+                            format!("{}", label),
+                            format!("{:.2}", a as f64 / 1048576.),
+                            format!("{:.2}", b as f64 / 1048576.),
+                        ],
                     ));
                 }
-                if ui.button("Сбросить статистику").clicked() {
-                    self.settings.options.counters.clear();
-                    self.save_settings();
+                if self.features.confirm_reset {
+                    ui.label(tr("Сбросить статистику?"));
+                    ui.small(tr(
+                        "История расхода трафика на этом устройстве будет удалена.",
+                    ));
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button(tr("Отмена")).clicked() {
+                            self.features.confirm_reset = false;
+                        }
+                        if ui
+                            .button(RichText::new(tr("Сбросить")).color(c.danger))
+                            .clicked()
+                        {
+                            self.settings.options.counters.clear();
+                            self.features.confirm_reset = false;
+                            self.save_settings();
+                        }
+                    });
+                } else if ui.button(tr("Сбросить статистику")).clicked() {
+                    self.features.confirm_reset = true;
                 }
             });
         }
@@ -415,8 +445,8 @@ impl VpnApp {
         if f.auto.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("Выбор сервера…");
-                if ui.button("Отмена").clicked() {
+                ui.label(tr("Выбор сервера…"));
+                if ui.button(tr("Отмена")).clicked() {
                     f.auto = None
                 }
             });
@@ -425,14 +455,14 @@ impl VpnApp {
             return;
         }
         if let Some(res) = f.location.as_ref().and_then(|r| r.try_recv().ok()) {
-            f.ip = res.unwrap_or_else(|| "IP недоступен".into());
+            f.ip = res.unwrap_or_else(|| tr("IP недоступен").into());
             f.location = None;
         }
         ui.horizontal_wrapped(|ui| {
             let label = if running {
-                "IP выхода VPN"
+                tr("IP выхода VPN")
             } else {
-                "Внешний IP"
+                tr("Внешний IP")
             };
             if ui
                 .add_enabled(f.location.is_none(), egui::Button::new(label))
@@ -453,7 +483,7 @@ impl VpnApp {
             } else if !f.ip.is_empty() {
                 ui.label(&f.ip);
             }
-            ui.small("ipinfo.io · примерный город");
+            ui.small(tr("ipinfo.io · примерный город"));
         });
     }
     pub(super) fn rule_panel(&mut self, ui: &mut egui::Ui, c: &ThemeColors) {
@@ -462,9 +492,9 @@ impl VpnApp {
         if core.traffic.mode == TrafficMode::All {
             let draft = f.editor.get_or_insert_with(|| Draft::new(core));
             ui.horizontal(|ui| {
-                ui.label(title("Правила", 17.));
+                ui.label(title(tr("Правила"), 17.));
                 ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.small("Первое совпадение");
+                    ui.small(tr("Первое совпадение"));
                 });
             });
             let labels = ["ads.example.org", "geosite:youtube", "geoip:in"];
@@ -476,13 +506,13 @@ impl VpnApp {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui|{
                             let n=draft.groups[i].lines().filter(|s|!s.trim().is_empty()).count();
-                            let caption=format!("{}  {}   ·   {n}",if draft.expanded[i]{"−"}else{"+"},CAPTIONS[i]);
+                            let caption=format!("{}  {}   ·   {n}",if draft.expanded[i]{"−"}else{"+"},captions()[i]);
                             if ui.add_sized([(ui.available_width()-48.).max(115.),36.],egui::Button::new(title(caption,15.).color(color)).fill(color.gamma_multiply(0.09))).clicked(){draft.expanded[i]=!draft.expanded[i];}
-                            if ui.add_enabled(rank>0 && f.save.is_none(),egui::Button::new("↑")).on_hover_text("Повысить приоритет группы").clicked(){draft.order.swap(rank,rank-1);draft.sorted=true;f.status.clear();}
+                            if ui.add_enabled(rank>0 && f.save.is_none(),egui::Button::new("↑")).on_hover_text(tr("Повысить приоритет группы")).clicked(){draft.order.swap(rank,rank-1);draft.sorted=true;f.status.clear();}
                         });
                         if draft.expanded[i]{
                             if ui.add_enabled(f.save.is_none(),egui::TextEdit::multiline(&mut draft.groups[i]).hint_text(labels[i]).desired_rows(3).desired_width(f32::INFINITY)).changed(){f.status.clear();}
-                            ui.small("Домен, IP, подсеть, geosite:имя или geoip:код. По одному на строку.");
+                            ui.small(tr("Домен, IP, подсеть, geosite:имя или geoip:код. По одному на строку."));
                         }else if !draft.groups[i].is_empty(){
                             ui.add(egui::Label::new(RichText::new(draft.groups[i].lines().take(3).collect::<Vec<_>>().join("   ·   ")).color(c.text_secondary).size(12.)).truncate());
                         }
@@ -490,21 +520,21 @@ impl VpnApp {
                 });
             }
             if !draft.sorted {
-                ui.small("Сохранён прежний порядок. Новые записи идут в конец. Стрелка задаёт порядок по группам.");
+                ui.small(tr("Сохранён прежний порядок. Новые записи идут в конец. Стрелка задаёт порядок по группам."));
             }
-            ui.small(
+            ui.small(tr(
                 "При сохранении наборы обновляются с GitHub. Остальные адреса идут через VPN.",
-            );
+            ));
             if f.save.is_some() {
                 ui.spinner();
             } else {
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Сохранить правила").clicked() {
+                    if ui.button(tr("Сохранить правила")).clicked() {
                         match draft.lines(core) {
                             Ok(value) => {
                                 let (tx, rx) = channel();
                                 f.save = Some(rx);
-                                f.status = "Загрузка наборов…".into();
+                                f.status = tr("Загрузка наборов…").into();
                                 thread::spawn(move || {
                                     let _ = tx.send(geo::prepare(&value));
                                 });
@@ -512,7 +542,7 @@ impl VpnApp {
                             Err(e) => f.status = e,
                         }
                     }
-                    if ui.button("Отменить").clicked() {
+                    if ui.button(tr("Отменить")).clicked() {
                         *draft = Draft::new(core);
                         f.status.clear();
                     }
@@ -522,11 +552,11 @@ impl VpnApp {
                 ui.label(&f.status);
             }
         } else {
-            ui.label("Для правил по доменам и IP выберите «Весь трафик».");
+            ui.label(tr("Для правил по доменам и IP выберите «Весь трафик»."));
         }
         panel(c, 14.).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(title("Проверка маршрута", 16.));
+            ui.label(title(tr("Проверка маршрута"), 16.));
             ui.horizontal(|ui| {
                 if ui
                     .add(
@@ -540,7 +570,7 @@ impl VpnApp {
                     f.check = None;
                 }
                 if ui
-                    .add_enabled(f.check.is_none(), egui::Button::new("Проверить"))
+                    .add_enabled(f.check.is_none(), egui::Button::new(tr("Проверить")))
                     .clicked()
                 {
                     if let Some(name) = traffic::normalize_site(&f.site) {
@@ -551,11 +581,13 @@ impl VpnApp {
                             let _ = tx.send(geo::preview(&core, &name));
                         });
                     } else {
-                        f.result = "Введите адрес сайта".into()
+                        f.result = tr("Введите адрес сайта").into()
                     }
                 }
             });
-            ui.small("Оценка по сохранённым правилам. Для IP используется системный DNS.");
+            ui.small(tr(
+                "Оценка по сохранённым правилам. Для IP используется системный DNS.",
+            ));
             if f.check.is_some() {
                 ui.spinner();
             } else if !f.result.is_empty() {
