@@ -1,5 +1,7 @@
 mod guard;
+mod ports;
 pub mod probe;
+pub mod probe_net;
 use std::cell::{Cell, RefCell};
 use std::io::Write;
 use std::os::windows::process::CommandExt;
@@ -118,6 +120,7 @@ pub fn check(config: &serde_json::Value) -> Result<(), String> {
 
 pub struct SingBoxRunner {
     engine: RefCell<Option<Engine>>,
+    actual: Cell<u16>,
     unexpected: Cell<bool>,
     guard: RefCell<Option<guard::Guard>>,
 }
@@ -126,6 +129,7 @@ impl SingBoxRunner {
     pub fn new(_base_dir: PathBuf) -> Self {
         Self {
             engine: RefCell::new(None),
+            actual: Cell::new(0),
             unexpected: Cell::new(false),
             guard: RefCell::new(None),
         }
@@ -142,6 +146,9 @@ impl SingBoxRunner {
         *engine = None;
         self.unexpected.set(true);
         false
+    }
+    pub fn current_port(&self) -> Option<u16> {
+        self.engine.borrow().as_ref().map(|_| self.actual.get())
     }
     pub fn blocked(&self) -> bool {
         self.engine.borrow().is_none() && self.guard.borrow().is_some()
@@ -163,39 +170,69 @@ impl SingBoxRunner {
             self.guard.borrow_mut().take();
         }
         self.unexpected.set(false);
-        let dir = crate::embed::extract_core()?;
-        let local = std::net::SocketAddr::from(([127, 0, 0, 1], mixed_port));
-        if std::net::TcpListener::bind(local).is_err() {
-            return Err(format!(
-                "Порт {mixed_port} занят. Измените порт в настройках."
-            ));
+        let mut config = config.clone();
+        let mut probe_port = 0;
+        for inbound in config["inbounds"]
+            .as_array()
+            .ok_or("Нет входящего соединения")?
+        {
+            if inbound["tag"] == "check-in" {
+                probe_port = inbound["listen_port"].as_u64().unwrap_or(0) as u16;
+            }
         }
-        let child = spawn(&dir, "run", config)?;
-        let mut engine = Engine {
-            child,
-            _proxy: None,
-            _directory: dir,
-        };
-        // Do not switch the system proxy until the core is listening.
-        for _ in 0..80 {
-            if !matches!(engine.child.try_wait(), Ok(None)) {
-                return Err("Ядро не запустилось. Проверьте настройки VPN и права.".into());
-            }
-            if std::net::TcpStream::connect_timeout(&local, std::time::Duration::from_millis(25))
-                .is_ok()
-            {
-                if mode == RunMode::Proxy {
-                    engine._proxy = Some(ProxyGuard::enable(mixed_port)?);
+        let preferred = mixed_port;
+        for attempt in 0..3 {
+            let dir = crate::embed::extract_core()?;
+            let mixed_port =
+                ports::available(if attempt == 0 { preferred } else { 0 }, probe_port)?;
+            let mixed = config["inbounds"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|i| i["tag"] == "mixed-in")
+                .ok_or("Нет входа Mixed")?;
+            mixed["listen_port"] = serde_json::json!(mixed_port);
+            let child = spawn(&dir, "run", &config)?;
+            let mut engine = Engine {
+                child,
+                _proxy: None,
+                _directory: dir,
+            };
+            // Do not switch the system proxy until the core is listening.
+            let mut collision = false;
+            for _ in 0..80 {
+                if !matches!(engine.child.try_wait(), Ok(None)) {
+                    if std::net::TcpListener::bind(("127.0.0.1", mixed_port)).is_err() {
+                        collision = true;
+                        break;
+                    }
+                    return Err("Ядро не запустилось. Проверьте настройки VPN и права.".into());
                 }
-                if guard_enabled && mode == RunMode::Tun {
-                    let path = engine._directory.path().join("sing-box.exe");
-                    *self.guard.borrow_mut() = Some(guard::Guard::enable(&path)?);
+                if ports::owned(mixed_port, engine.child.id())
+                    && (probe_port == 0 || ports::owned(probe_port, engine.child.id()))
+                {
+                    if mode == RunMode::Proxy {
+                        engine._proxy = Some(ProxyGuard::enable(mixed_port)?);
+                    }
+                    if guard_enabled && mode == RunMode::Tun {
+                        let path = engine._directory.path().join("sing-box.exe");
+                        *self.guard.borrow_mut() = Some(guard::Guard::enable(&path)?);
+                    }
+                    self.actual.set(mixed_port);
+                    if preferred != mixed_port {
+                        let _ = log_tx.send(format!(
+                            "Порт {preferred} занят. На этот сеанс выбран {mixed_port}."
+                        ));
+                    }
+                    *self.engine.borrow_mut() = Some(engine);
+                    let _ = log_tx.send("Ядро запущено".into());
+                    return Ok(());
                 }
-                *self.engine.borrow_mut() = Some(engine);
-                let _ = log_tx.send("Ядро запущено".into());
-                return Ok(());
+                thread::sleep(std::time::Duration::from_millis(40));
             }
-            thread::sleep(std::time::Duration::from_millis(40));
+            if !collision {
+                break;
+            }
         }
         Err("Ядро не открыло локальный порт. Запуск отменён.".into())
     }
@@ -290,6 +327,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn reroutes_an_occupied_port_without_system_changes() {
+        let busy = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let requested = busy.local_addr().unwrap().port();
+        let mut cfg = serde_json::json!({"log":{"disabled":true},"outbounds":[{"type":"direct","tag":"proxy-out"}],
+            "route":{"rules":[]},"inbounds":[{"type":"mixed","tag":"mixed-in","listen":"127.0.0.1","listen_port":requested}]});
+        probe::Probe::new().unwrap().attach(&mut cfg, false);
+        let runner = SingBoxRunner::new(PathBuf::new());
+        let (tx, _) = std::sync::mpsc::channel();
+        runner
+            .start(&cfg, RunMode::Tun, requested, false, tx)
+            .unwrap();
+        let actual = runner.current_port().unwrap();
+        assert_ne!(requested, actual);
+        assert!(ports::owned(requested, std::process::id()));
+        assert!(std::net::TcpStream::connect(("127.0.0.1", actual)).is_ok());
+        runner.stop();
+        assert!(runner.current_port().is_none());
+    }
     #[test]
     fn detects_unexpected_exit_once() {
         let dir = crate::embed::extract_core().unwrap();

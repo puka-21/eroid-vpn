@@ -24,7 +24,7 @@ class SubscriptionFetcher() {
 
     internal fun request(url: String, hwid: String?): Request {
         require(subscriptionLink(url) && url.startsWith("https://"))
-        val builder = Request.Builder().url(url).header("User-Agent", "EROID-VPN/1.7")
+        val builder = Request.Builder().url(url).header("User-Agent", "EROID-VPN/1.8")
         if (!hwid.isNullOrEmpty()) {
             require(validHwid(hwid))
             builder.header("X-HWID", hwid)

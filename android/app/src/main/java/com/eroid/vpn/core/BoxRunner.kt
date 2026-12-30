@@ -35,7 +35,7 @@ class BoxRunner(private val context: Context) {
         }
     }
 
-    fun start(configJson: String, platformInterface: PlatformInterface, countTraffic: Boolean = true, rates: (Pair<Long,Long>?) -> Unit, onStopped: () -> Unit): Boolean {
+    fun start(configJson: String, platformInterface: PlatformInterface, countTraffic: Boolean = true, saver:Boolean=false, rates: (Pair<Long,Long>?) -> Unit, onStopped: () -> Unit): Boolean {
 
         return try {
             ensureSetup()
@@ -73,7 +73,7 @@ class BoxRunner(private val context: Context) {
             runCatching {
                 val options = CommandClientOptions().apply {
                     addCommand(Libbox.CommandStatus)
-                    statusInterval = 1_000_000_000L
+                    statusInterval = if(saver) 5_000_000_000L else 1_000_000_000L
                 }
                 val handler = object : CommandClientHandler {
                     private var down=0L

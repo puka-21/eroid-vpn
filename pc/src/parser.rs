@@ -325,7 +325,7 @@ fn subscription_request(input: &str, hwid: &str) -> Result<ureq::Request, String
         .redirects(0)
         .build()
         .get(url.as_str())
-        .set("User-Agent", "EROID-VPN/1.7")
+        .set("User-Agent", "EROID-VPN/1.8")
         .timeout(std::time::Duration::from_secs(20));
     Ok(if hwid.is_empty() {
         req

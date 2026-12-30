@@ -10,10 +10,11 @@ pub(super) struct Session {
     pub(super) pending: [u64; 2],
     pub(super) start: Option<Instant>,
     mode: Option<RunMode>,
-    name: String,
+    pub(super) name: String,
+    pub(super) key: String,
     sampled: Option<Instant>,
     totals: Option<(u64, u64)>,
-    rates: Option<(u64, u64)>,
+    pub(super) rates: Option<(u64, u64)>,
     history: std::collections::VecDeque<(u64, u64)>,
 }
 
@@ -32,11 +33,12 @@ fn counters() -> Option<(u64, u64)> {
 }
 
 impl Session {
-    pub(super) fn begin(&mut self, mode: RunMode, name: String) {
+    pub(super) fn begin(&mut self, mode: RunMode, name: String, key: String) {
         *self = Self {
             start: Some(Instant::now()),
             mode: Some(mode),
             name,
+            key,
             ..Default::default()
         };
     }
@@ -76,7 +78,7 @@ impl Session {
     }
 }
 
-fn speed(value: Option<u64>) -> String {
+pub(super) fn speed(value: Option<u64>) -> String {
     match value {
         Some(v) if v >= 1048576 => format!("{:.1} МБ/с", v as f64 / 1048576.),
         Some(v) if v >= 1024 => format!("{:.1} КБ/с", v as f64 / 1024.),
@@ -223,6 +225,20 @@ impl VpnApp {
                 "Подключить"
             });
         p.rect_filled(r, 22., c.surface);
+        if self.settings.theme == AppTheme::Glass {
+            p.rect_stroke(r, 22., Stroke::new(1.0_f32, Color32::from_white_alpha(74)));
+            p.hline(
+                (r.left() + 24.)..=(r.center().x + 8.),
+                r.top(),
+                Stroke::new(1.2_f32, Color32::from_white_alpha(100)),
+            );
+            crate::theme::glow(
+                p,
+                center,
+                if compact { 87. } else { 125. },
+                c.accent.gamma_multiply(0.18),
+            );
+        }
         let recovering = self.recovery.as_ref().is_some_and(|v| v.recovering());
         let backup = self.recovery.as_ref().is_some_and(|v| v.backup());
         let status = if self.features.auto.is_some() {
@@ -282,6 +298,19 @@ impl VpnApp {
             scale * (49. + 1.5 * anim + 2. * hover),
             if blocked { c.danger } else { c.accent },
         );
+        if self.settings.theme == AppTheme::Glass {
+            crate::theme::glow(
+                p,
+                center + vec2(-13., -16.) * scale,
+                30. * scale,
+                Color32::from_white_alpha(156),
+            );
+            p.circle_stroke(
+                center,
+                scale * (49. + 1.5 * anim + 2. * hover),
+                Stroke::new(1.2_f32, Color32::from_white_alpha(192)),
+            );
+        }
         icon(
             p,
             center,
@@ -438,7 +467,10 @@ impl VpnApp {
                     ui.small(format!("Правил · {n}"));
                 }
                 if self.settings.mode == RunMode::Proxy {
-                    ui.small(format!("127.0.0.1:{}", self.settings.port));
+                    ui.small(format!(
+                        "127.0.0.1:{}",
+                        self.runner.current_port().unwrap_or(self.settings.port)
+                    ));
                 }
             });
         }
@@ -461,11 +493,17 @@ impl VpnApp {
                     egui::popup::PopupCloseBehavior::CloseOnClick,
                     |ui| {
                         ui.set_min_width(204.);
-                        if ui.button("Измерить задержку").clicked()
+                        if ui
+                            .button(if running {
+                                "Пинг текущего VPN"
+                            } else {
+                                "Пинг выбранного через VPN"
+                            })
+                            .clicked()
                             && self.pings_left == 0
                             && !self.subs.busy()
                         {
-                            self.start_ping_all();
+                            self.start_ping(false);
                         }
                         if ui.button("Управление подписками").clicked() {
                             self.current_screen = ViewScreen::Subscription;

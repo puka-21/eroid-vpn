@@ -14,6 +14,7 @@ pub struct Node {
     pub config: serde_json::Value,
     pub address: String,
     pub port: u16,
+    #[serde(skip)]
     pub ping: Option<i64>,
 }
 
@@ -25,6 +26,7 @@ pub enum RunMode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AppTheme {
+    Glass,
     Nordic,
     Void,
     Cyberpunk,
@@ -174,6 +176,7 @@ impl Default for AppSettings {
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
+    pub hide_meter: bool,
     pub favorites: Vec<String>,
     pub sort: u8,
     pub auto_best: bool,

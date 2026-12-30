@@ -46,9 +46,18 @@ struct State {
     blocked: Cell<bool>,
     pending: Cell<bool>,
     taskbar: u32,
+    meter: Cell<Option<meter::Rates>>,
+    mini: Cell<bool>,
+    point: Cell<egui::Pos2>,
 }
 
-fn notify(hwnd: HWND, operation: u32, running: bool, blocked: bool) -> bool {
+fn notify(
+    hwnd: HWND,
+    operation: u32,
+    running: bool,
+    blocked: bool,
+    rates: Option<meter::Rates>,
+) -> bool {
     unsafe {
         let mut data: NOTIFYICONDATAW = std::mem::zeroed();
         data.cbSize = std::mem::size_of_val(&data) as u32;
@@ -56,7 +65,10 @@ fn notify(hwnd: HWND, operation: u32, running: bool, blocked: bool) -> bool {
         data.uID = 1;
         data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         data.uCallbackMessage = TRAY;
-        let tip = wide(if blocked {
+        let speed = rates.map(meter::tip);
+        let tip = wide(if let Some(ref s) = speed {
+            s
+        } else if blocked {
             "EROID VPN · Трафик заблокирован"
         } else if running {
             "EROID VPN · Подключено"
@@ -85,6 +97,9 @@ fn notify(hwnd: HWND, operation: u32, running: bool, blocked: bool) -> bool {
                 };
                 pixels[i..i + 4].copy_from_slice(&color);
             }
+        }
+        if let Some(r) = rates {
+            meter::paint(&mut pixels, r);
         }
         if operation != NIM_DELETE {
             data.hIcon = CreateIcon(
@@ -184,7 +199,7 @@ unsafe extern "system" fn messages(
     if msg == WM_NCDESTROY {
         KillTimer(hwnd, TRAY_TIMER);
         set_keys(hwnd, false);
-        notify(hwnd, NIM_DELETE, false, false);
+        notify(hwnd, NIM_DELETE, false, false, None);
         RemoveWindowSubclass(hwnd, Some(messages), id);
         drop(Rc::from_raw(ptr));
     } else if msg == HIDE_ON_START && state.tray.get() {
@@ -200,7 +215,13 @@ unsafe extern "system" fn messages(
     } else if msg == WM_CLOSE && IsWindowVisible(hwnd) == 0 {
         PostMessageW(hwnd, WM_PAINT, 0, 0);
     } else if msg == state.taskbar && msg != 0 {
-        let ok = notify(hwnd, NIM_ADD, state.running.get(), state.blocked.get());
+        let ok = notify(
+            hwnd,
+            NIM_ADD,
+            state.running.get(),
+            state.blocked.get(),
+            state.meter.get(),
+        );
         state.tray.set(ok);
         if !ok {
             restore(hwnd);
@@ -214,14 +235,40 @@ unsafe extern "system" fn messages(
         return 0;
     } else if msg == TRAY || msg == WM_HOTKEY {
         let action = match (msg, w as i32, l as u32) {
-            (TRAY, _, WM_LBUTTONUP) => 1,
+            (TRAY, _, WM_LBUTTONUP) => {
+                let mut pos: POINT = std::mem::zeroed();
+                GetCursorPos(&mut pos);
+                use windows_sys::Win32::Graphics::Gdi::{
+                    GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+                };
+                let mut info: MONITORINFO = std::mem::zeroed();
+                info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+                GetMonitorInfoW(MonitorFromPoint(pos, MONITOR_DEFAULTTONEAREST), &mut info);
+                let r = info.rcWork;
+                let scale = state.ctx.pixels_per_point();
+                let x = (pos.x as f32 / scale - 160.)
+                    .min(r.right as f32 / scale - 332.)
+                    .max(r.left as f32 / scale + 12.);
+                let y = (pos.y as f32 / scale - 256.)
+                    .min(r.bottom as f32 / scale - 252.)
+                    .max(r.top as f32 / scale + 12.);
+                state.point.set(egui::pos2(x, y));
+                state.mini.set(!state.mini.get());
+                state.ctx.request_repaint();
+                PostMessageW(hwnd, WM_PAINT, 0, 0);
+                0
+            }
+            (TRAY, _, WM_LBUTTONDBLCLK) => 1,
             (TRAY, _, WM_RBUTTONUP) => menu(hwnd, state.running.get(), state.blocked.get()),
             (WM_HOTKEY, TOGGLE, _) => 2,
             (WM_HOTKEY, SHOW, _) => 1,
             _ => 0,
         };
         match action {
-            1 => restore(hwnd),
+            1 => {
+                state.mini.set(false);
+                restore(hwnd)
+            }
             2 => {
                 state.pending.set(true);
                 state.ctx.request_repaint();
@@ -244,6 +291,9 @@ pub(super) struct Desktop {
     state: Rc<State>,
     launch: bool,
     hide_at_start: bool,
+    original_icon: isize,
+    speed_icon: isize,
+    focused: bool,
     warning: Option<String>,
 }
 
@@ -288,6 +338,9 @@ impl Desktop {
             running: Cell::new(false),
             blocked: Cell::new(false),
             pending: Cell::new(false),
+            meter: Cell::new(None),
+            mini: Cell::new(false),
+            point: Cell::new(egui::Pos2::ZERO),
             taskbar: unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) },
         });
         let mut warning = None;
@@ -296,7 +349,7 @@ impl Desktop {
             if !hwnd.is_null()
                 && SetWindowSubclass(hwnd, Some(messages), TRAY as usize, raw as usize) != 0
             {
-                state.tray.set(notify(hwnd, NIM_ADD, false, false));
+                state.tray.set(notify(hwnd, NIM_ADD, false, false, None));
                 SetTimer(hwnd, TRAY_TIMER, 2000, None);
                 if settings.hotkeys && !set_keys(hwnd, true) {
                     warning = Some(
@@ -312,6 +365,9 @@ impl Desktop {
             hwnd: hwnd as usize,
             state,
             launch,
+            original_icon: 0,
+            speed_icon: 0,
+            focused: false,
             hide_at_start: std::env::args_os().any(|s| s == "--tray"),
             warning,
         }
@@ -319,10 +375,16 @@ impl Desktop {
     pub fn sync_minimize(&self, enabled: bool) {
         self.state.minimize.set(enabled);
     }
-    pub fn poll(&mut self, running: bool, blocked: bool) -> bool {
+    pub fn poll(&mut self, running: bool, blocked: bool, rates: Option<meter::Rates>) -> bool {
+        let different = self.state.meter.replace(rates) != rates;
+        if different && self.hwnd != 0 {
+            self.update_icon(rates);
+        }
         let changed = self.state.blocked.replace(blocked) != blocked;
-        if (self.state.running.replace(running) != running || changed) && self.state.tray.get() {
-            notify(self.hwnd as HWND, NIM_MODIFY, running, blocked);
+        if (self.state.running.replace(running) != running || changed || different)
+            && self.state.tray.get()
+        {
+            notify(self.hwnd as HWND, NIM_MODIFY, running, blocked, rates);
         }
         if self.hide_at_start {
             self.hide_at_start = false;
@@ -355,6 +417,10 @@ impl Desktop {
             ui.set_width(ui.available_width());
             ui.label(title("Быстрый доступ",16.));
             if !self.state.tray.get(){ui.colored_label(c.warning,"Значок в трее недоступен.");return;}
+            let mut show=!settings.options.hide_meter;
+            if ui.checkbox(&mut show,"Скорость на значке панели задач").changed(){settings.options.hide_meter=!show;save=true;}
+            ui.small("TUN · сверху приём, снизу отправка. K — КиБ/с, M — МиБ/с. Точные значения видны при наведении в трее.");
+            ui.small("Щелчок по значку открывает мини-панель, правая кнопка — меню.");
             if ui.checkbox(&mut settings.minimize_to_tray,"При сворачивании скрывать окно в трей").changed(){
                 self.state.minimize.set(settings.minimize_to_tray);save=true;
             }
@@ -372,5 +438,177 @@ impl Desktop {
             if ui.button("Свернуть в трей").clicked(){unsafe{ShowWindow(self.hwnd as HWND,SW_HIDE);}}
         });
         save
+    }
+}
+
+impl Desktop {
+    fn update_icon(&mut self, rates: Option<meter::Rates>) {
+        unsafe {
+            let icon = if let Some(values) = rates {
+                let mut pixels = [0u8; 32 * 32 * 4];
+                meter::paint(&mut pixels, values);
+                let icon = CreateIcon(
+                    null_mut(),
+                    32,
+                    32,
+                    1,
+                    32,
+                    [0u8; 128].as_ptr(),
+                    pixels.as_ptr(),
+                );
+                if icon.is_null() {
+                    return;
+                }
+                icon as isize
+            } else {
+                self.original_icon
+            };
+            let old = SendMessageW(self.hwnd as HWND, WM_SETICON, ICON_BIG as usize, icon);
+            if self.speed_icon == 0 {
+                self.original_icon = old;
+            } else {
+                DestroyIcon(self.speed_icon as _);
+            }
+            self.speed_icon = if rates.is_some() { icon } else { 0 };
+        }
+    }
+}
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        if self.speed_icon != 0 {
+            self.update_icon(None);
+        }
+    }
+}
+impl VpnApp {
+    pub(super) fn mini_panel(&mut self, ctx: &egui::Context, running: bool) -> bool {
+        let d = &mut self.desktop;
+        if !d.state.mini.get() {
+            d.focused = false;
+            return false;
+        }
+        if self.advanced.locked {
+            d.state.mini.set(false);
+            d.show();
+            return false;
+        }
+        let position = d.state.point.get();
+        let was_focused = d.focused;
+        let mut focused = was_focused;
+        let mut hide = false;
+        let mut toggle = false;
+        let mut open = false;
+        let c = self.colors();
+        let blocked = self.runner.blocked();
+        let active = if running {
+            self.session.name.clone()
+        } else {
+            self.settings
+                .nodes
+                .get(self.settings.selected_idx.unwrap_or(0))
+                .map(|n| display_name(&n.name))
+                .unwrap_or_else(|| "Добавить подписку".into())
+        };
+        let rates = self.session.rates;
+        let state = if blocked {
+            "Блокировка"
+        } else if running {
+            "Подключено"
+        } else {
+            "Отключено"
+        };
+        let builder = egui::ViewportBuilder::default()
+            .with_title("EROID · Быстрый доступ")
+            .with_position(position)
+            .with_inner_size([320., 240.])
+            .with_decorations(false)
+            .with_resizable(false)
+            .with_active(true)
+            .with_taskbar(false)
+            .with_always_on_top();
+        ctx.show_viewport_immediate(
+            egui::ViewportId::from_hash_of("eroid-mini"),
+            builder,
+            |mini, _| {
+                mini.input(|i| {
+                    hide = i.viewport().close_requested()
+                        || i.key_pressed(egui::Key::Escape)
+                        || (was_focused && !i.focused);
+                    focused |= i.focused;
+                });
+                egui::CentralPanel::default()
+                    .frame(
+                        Frame::none()
+                            .fill(c.bg)
+                            .inner_margin(Margin::same(16.))
+                            .stroke(Stroke::new(1.0_f32, c.border)),
+                    )
+                    .show(mini, |ui| {
+                        if self.settings.theme == AppTheme::Glass {
+                            crate::theme::aurora(ui.painter(), ui.max_rect().expand(16.), 0.2);
+                        }
+                        ui.horizontal(|ui| {
+                            ui.label(title("eroid.", 20.));
+                            ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.button(" × ").clicked() {
+                                    hide = true;
+                                }
+                                ui.colored_label(
+                                    if blocked {
+                                        c.danger
+                                    } else if running {
+                                        c.accent
+                                    } else {
+                                        c.text_secondary
+                                    },
+                                    state,
+                                );
+                            });
+                        });
+                        ui.add_space(7.);
+                        ui.add(egui::Label::new(title(active.clone(), 16.)).truncate());
+                        ui.add_space(6.);
+                        ui.horizontal(|ui| {
+                            ui.colored_label(
+                                c.accent,
+                                format!("↓  {}", home::speed(rates.map(|v| v.0))),
+                            );
+                            ui.separator();
+                            ui.label(format!("↑  {}", home::speed(rates.map(|v| v.1))));
+                        });
+                        ui.add_space(11.);
+                        let action = if blocked {
+                            "Снять блокировку"
+                        } else if running {
+                            "Отключить"
+                        } else {
+                            "Подключить"
+                        };
+                        toggle = ui
+                            .add_sized(
+                                [ui.available_width(), 40.],
+                                egui::Button::new(RichText::new(action).strong().color(c.bg))
+                                    .fill(c.accent)
+                                    .rounding(11.),
+                            )
+                            .clicked();
+                        open = ui
+                            .add_sized(
+                                [ui.available_width(), 34.],
+                                egui::Button::new("Открыть EROID VPN").rounding(11.),
+                            )
+                            .clicked();
+                    });
+            },
+        );
+        self.desktop.focused = focused;
+        if hide || toggle || open {
+            self.desktop.state.mini.set(false);
+            self.desktop.focused = false;
+        }
+        if open {
+            self.desktop.show();
+        }
+        toggle
     }
 }

@@ -8,6 +8,7 @@ mod desktop;
 mod features;
 mod flags;
 mod home;
+mod meter;
 mod recovery;
 mod storage;
 mod subscriptions;
@@ -51,7 +52,7 @@ pub struct VpnApp {
     log_tx: Sender<String>,
     log_rx: Receiver<String>,
 
-    ping_rx: Receiver<(usize, Option<i64>)>,
+    ping_rx: Receiver<(String, Option<i64>)>,
 
     subs: subscriptions::Manager,
     traffic: traffic::Editor,
@@ -173,27 +174,81 @@ impl VpnApp {
             self.log_lines.push(line);
         }
 
-        while let Ok((idx, lat)) = self.ping_rx.try_recv() {
+        while let Ok((key, lat)) = self.ping_rx.try_recv() {
             self.pings_left = self.pings_left.saturating_sub(1);
-            if idx < self.settings.nodes.len() {
-                self.settings.nodes[idx].ping = lat;
-            }
+            let name = self
+                .settings
+                .nodes
+                .iter_mut()
+                .find(|n| n.key() == key)
+                .map(|n| {
+                    n.ping = Some(lat.unwrap_or(-1));
+                    display_name(&n.name)
+                })
+                .unwrap_or_else(|| "Активный сервер".into());
+            self.features
+                .samples
+                .insert(key, (lat.unwrap_or(-1), std::time::Instant::now()));
+            self.features.ping_message = format!(
+                "{} · {}",
+                name,
+                lat.map_or_else(|| "нет ответа".into(), |ms| format!("{ms} мс"))
+            );
         }
-
         self.poll_sources();
         self.poll_qr();
     }
 
-    fn start_ping_all(&mut self) {
-        // Drop the previous receiver so stale results cannot reach a new list.
+    fn start_ping(&mut self, all: bool) {
+        if self.pings_left > 0
+            || self.bench.busy()
+            || self.features.auto.is_some()
+            || self.runner.blocked()
+            || self.recovery.as_ref().is_some_and(|r| r.recovering())
+        {
+            return;
+        }
         let (tx, rx) = channel();
         self.ping_rx = rx;
-        self.pings_left = self.settings.nodes.len();
-        if self.pings_left > 0 {
-            test_all_nodes(self.settings.nodes.clone(), tx);
+        self.features.ping_message.clear();
+        if self.runner.is_running() {
+            if let Some(probe) = self.features.probe.clone() {
+                let key = self.session.key.clone();
+                self.pings_left = 1;
+                thread::spawn(move || {
+                    let _ = tx.send((key, probe.latency()));
+                });
+            }
+            return;
         }
+        let nodes: Vec<_> = self
+            .settings
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| all || *i == self.settings.selected_idx.unwrap_or(0))
+            .map(|(_, n)| n.clone())
+            .collect();
+        self.pings_left = nodes.len();
+        let dns = self.settings.dns.clone();
+        let workers = nodes.len().min(2);
+        let queue = std::sync::Mutex::new(nodes.into_iter());
+        thread::spawn(move || {
+            thread::scope(|s| {
+                for _ in 0..workers {
+                    s.spawn(|| loop {
+                        let Some(n) = queue.lock().unwrap().next() else {
+                            break;
+                        };
+                        let lat = crate::runner::probe::latency(&n, &dns);
+                        if tx.send((n.key(), lat)).is_err() {
+                            break;
+                        }
+                    });
+                }
+            })
+        });
     }
-
     fn current_generated_config(&self) -> Option<serde_json::Value> {
         let idx = self.settings.selected_idx.unwrap_or(0);
         let node = self.settings.nodes.get(idx)?;
@@ -218,8 +273,13 @@ impl VpnApp {
         if self.features.auto.take().is_some() {
             return;
         }
-        if self.bench.busy() {
-            self.error_banner = Some("Завершите тест скорости".into());
+        if self.bench.busy()
+            || (self.pings_left > 0
+                && !self.runner.is_running()
+                && !self.runner.blocked()
+                && self.recovery.is_none())
+        {
+            self.error_banner = Some("Завершите проверку серверов".into());
             return;
         }
         if self.runner.is_running() || self.runner.blocked() || self.recovery.is_some() {
@@ -301,7 +361,7 @@ impl VpnApp {
             match self.runner.start(&cfg, mode, port, guard, tx) {
                 Ok(_) => {
                     self.recovery = recovery;
-                    self.session.begin(mode, node_name);
+                    self.session.begin(mode, node_name, node.key());
                     self.traffic.active = Some(self.settings.core_config.traffic.clone());
                 }
                 Err(e) => {
@@ -318,20 +378,6 @@ impl VpnApp {
                 21.,
             ));
             if !self.settings.nodes.is_empty() {
-                let ping = if self.pings_left > 0 {
-                    "Замер…"
-                } else {
-                    "Замерить пинг"
-                };
-                if ui
-                    .add_enabled(
-                        self.pings_left == 0 && !self.subs.busy(),
-                        egui::Button::new(ping),
-                    )
-                    .clicked()
-                {
-                    self.start_ping_all();
-                }
                 self.refresh_button(ui);
             }
         });
@@ -356,7 +402,7 @@ impl VpnApp {
                     &mut self.settings.options.auto_best,
                     "Лучший пинг при подключении",
                 )
-                .on_hover_text("TCP по всем подпискам. Для серверов UDP используйте выбор вручную или тест скорости.")
+                .on_hover_text("Сначала пинг через VPN за 10 минут, затем быстрая проверка TCP или замер скорости UDP.")
                 .changed();
             if changed {
                 self.features.auto = None;
@@ -381,10 +427,30 @@ impl VpnApp {
                 self.save_settings();
             }
         });
+        panel(c,15.).show(ui,|ui|{
+            ui.set_width(ui.available_width());
+            ui.label(title("Пинг через VPN",16.));
+            ui.small("HTTPS через сервер, включая Hysteria и TUIC. Проверка Cloudflare, при сбое — GitHub.");
+            ui.horizontal_wrapped(|ui|{
+                if self.pings_left>0{
+                    ui.spinner();ui.label(format!("Осталось · {}",self.pings_left));
+                    if ui.button("Остановить").clicked(){self.ping_rx=channel().1;self.pings_left=0;}
+                }else{
+                    let ready=!self.subs.busy()&&!self.bench.busy()&&self.features.auto.is_none()&&!self.runner.blocked()&&!self.recovery.as_ref().is_some_and(|r|r.recovering());
+                    if ui.add_enabled(ready,egui::Button::new(if running{"Текущий сервер"}else{"Выбранный"})).clicked(){self.start_ping(false);}
+                    if !running && self.settings.nodes.len()>1 && ui.add_enabled(ready,egui::Button::new("Все серверы")).clicked(){self.start_ping(true);}
+                }
+            });
+            if !self.features.ping_message.is_empty(){ui.label(&self.features.ping_message);}
+        });
         self.bench.ui(
             ui,
             &self.settings,
-            !running && self.recovery.is_none() && !self.runner.blocked() && !self.subs.busy(),
+            !running
+                && self.pings_left == 0
+                && self.recovery.is_none()
+                && !self.runner.blocked()
+                && !self.subs.busy(),
             c,
         );
         if self.settings.subscriptions.len() > 1 {
@@ -436,7 +502,7 @@ impl VpnApp {
 
         match self.settings.options.sort {
             1 => visible.sort_by_cached_key(|(_, n)| n.name.to_lowercase()),
-            2 => visible.sort_by_key(|(_, n)| n.ping.unwrap_or(i64::MAX)),
+            2 => visible.sort_by_key(|(_, n)| n.ping.filter(|p| *p > 0).unwrap_or(i64::MAX)),
             3 => visible
                 .sort_by_cached_key(|(_, n)| !self.settings.options.favorites.contains(&n.key())),
             4 => visible.sort_by_cached_key(|(_, n)| {
@@ -670,6 +736,7 @@ impl VpnApp {
                 ui.label(title("Тема оформления", 16.));
                 let themes = [
                     (AppTheme::Nordic, "EROID Lime"),
+                    (AppTheme::Glass, "Aurora Glass"),
                     (AppTheme::Void, "Void OLED"),
                     (AppTheme::Cyberpunk, "Cyberpunk Neon"),
                     (AppTheme::Emerald, "Emerald Mint"),
@@ -711,7 +778,8 @@ impl VpnApp {
             ui.horizontal_wrapped(|ui| {
                 ui.label("DNS (IPv4)");
                 ui.add(egui::TextEdit::singleline(&mut self.settings.dns).desired_width(125.));
-                ui.label("Порт Mixed");
+                if let Some(port)=self.runner.current_port(){ui.label(format!("Сейчас · 127.0.0.1:{port}"));}
+                    ui.label("Порт Mixed");
                 ui.add(egui::DragValue::new(&mut self.settings.port).range(1..=65535));
                 if ui.button("Сохранить").clicked() {
                     self.save_settings();
@@ -810,13 +878,24 @@ impl VpnApp {
             .frame(Frame::none().fill(c.bg))
             .show(ctx, |ui| {
                 let screen = ui.max_rect();
+                let glass = self.settings.theme == AppTheme::Glass;
+                if glass {
+                    let x = match self.current_screen {
+                        ViewScreen::Main => 0.18,
+                        ViewScreen::Servers => 0.38,
+                        ViewScreen::Protection | ViewScreen::Traffic => 0.64,
+                        _ => 0.86,
+                    };
+                    let focus = ctx.animate_value_with_time(ui.id().with("glass"), x, 0.55);
+                    crate::theme::aurora(ui.painter(), screen, focus);
+                }
                 let gutter = 17.0_f32.max((screen.width() - 666.) / 2.);
                 let mut area = screen;
                 area.min.y += 56.;
                 area.max.y -= 58.;
                 self.navigation(ui, screen, gutter, &c);
                 Frame::none()
-                    .fill(c.bg)
+                    .fill(if glass { Color32::TRANSPARENT } else { c.bg })
                     .inner_margin(Margin {
                         left: gutter,
                         right: gutter - 10.,
@@ -831,7 +910,9 @@ impl VpnApp {
                 if !f.page.is_some_and(|(p, _)| p == page) {
                     f.page = Some((page, std::time::Instant::now()));
                 }
-                let t = (f.page.unwrap().1.elapsed().as_secs_f32() / 0.18).min(1.);
+                let t = (f.page.unwrap().1.elapsed().as_secs_f32()
+                    / (if glass { 0.34 } else { 0.18 }))
+                .min(1.);
                 let ease = 1. - (1. - t).powi(3);
                 area.min.y += 6. * (1. - ease);
                 let mut body = ui.child_ui(area, Layout::top_down(egui::Align::Min), None);
@@ -943,7 +1024,16 @@ impl eframe::App for VpnApp {
             } else { "Ядро завершило работу. VPN отключён, трафик может идти напрямую. Переподключитесь." }.into());
             self.desktop.show();
         }
-        if self.desktop.poll(was_running, self.runner.blocked()) {
+        if self.desktop.poll(
+            was_running,
+            self.runner.blocked(),
+            if self.settings.options.hide_meter || self.advanced.locked {
+                None
+            } else {
+                self.session.rates
+            },
+        ) || self.mini_panel(ctx, was_running)
+        {
             if self.advanced.locked {
                 self.desktop.show();
                 self.draw(ctx, was_running);

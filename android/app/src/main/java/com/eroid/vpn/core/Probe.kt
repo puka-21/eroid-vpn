@@ -12,9 +12,11 @@ import java.net.ServerSocket
 import java.util.concurrent.TimeUnit
 
 /** A loopback-only inbound, isolated from per-app/site bypass rules. */
-class Probe {
-    private val secret = java.util.UUID.randomUUID().toString()
-    private val port = ServerSocket().use { s -> s.bind(InetSocketAddress("127.0.0.1",0)); s.localPort }
+class Probe(exclude:Int?=null) {
+    internal val secret = java.util.UUID.randomUUID().toString()
+    internal val port=generateSequence { ServerSocket().use { s -> s.bind(InetSocketAddress("127.0.0.1",0)); s.localPort } }
+        .take(6).first { it!=exclude }
+    fun latency():Long?=request(false,false,false)?.toLong() ?: request(false,true,false)?.toLong()
     fun attach(json: String, only: Boolean): String {
         val root = JsonParser.parseString(json).asJsonObject
         val inbound = JsonObject().apply {
@@ -65,7 +67,7 @@ class Probe {
         return try { request(download,false) ?: if(cancelled) null else request(download,true) }
         finally { active=null }
     }
-    private fun request(download: Boolean, alternate:Boolean): Double? = runCatching {
+    private fun request(download: Boolean, alternate:Boolean, track:Boolean=true): Double? = runCatching {
         val client = OkHttpClient.Builder()
             .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1",port)))
             .proxyAuthenticator { _, response ->
@@ -83,10 +85,11 @@ class Probe {
         val builder = Request.Builder().url(url).header("Accept-Encoding","identity").header("Cache-Control","no-store")
         if(download && alternate) builder.header("Range","bytes=0-4194303")
         val call=client.newCall(builder.build())
-        active=call
+        if(track) active=call
+        val started=System.nanoTime()
         if(cancelled){call.cancel();return@runCatching null}
         call.execute().use { response ->
-            if (!download) return@use if (response.code == (if(alternate)302 else 204)) 0.0 else null
+            if (!download) return@use if (response.code == (if(alternate)302 else 204)) ((System.nanoTime()-started)/1000000L).coerceAtLeast(1).toDouble() else null
             check(response.code == (if(alternate)206 else 200))
             val input = requireNotNull(response.body).byteStream()
             val block = ByteArray(32768)

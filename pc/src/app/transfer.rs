@@ -71,6 +71,7 @@ fn theme(name: &str) -> Option<AppTheme> {
         "OLED" => AppTheme::Void,
         "CYBERPUNK" => AppTheme::Cyberpunk,
         "EMERALD" => AppTheme::Emerald,
+        "GLASS" => AppTheme::Glass,
         "TOKYO" => AppTheme::TokyoNight,
         _ => return None,
     })
@@ -88,6 +89,7 @@ impl Backup {
                 AppTheme::Void => "OLED",
                 AppTheme::Cyberpunk => "CYBERPUNK",
                 AppTheme::Emerald => "EMERALD",
+                AppTheme::Glass => "GLASS",
                 AppTheme::TokyoNight => "TOKYO",
             }
             .into(),

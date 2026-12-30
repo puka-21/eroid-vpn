@@ -12,6 +12,7 @@ data class ThemeColors(
     val secondaryText: Color,
     val textMuted: Color,
     val border: Color,
+    val glass:Boolean=false,
     val pingGood: Color = Color(0xFF3EDB7E),
     val pingMedium: Color = Color(0xFFFFA440),
     val pingBad: Color = Color(0xFFFF727D)
@@ -19,6 +20,11 @@ data class ThemeColors(
 
 fun getThemeColors(theme: AppTheme): ThemeColors {
     return when (theme) {
+        AppTheme.GLASS -> ThemeColors(
+            background=Color(0xFF080F21),surface=Color(0x82203250),surfaceElevated=Color(0xD4283B5D),
+            primary=Color(0xFF81F1E6),primaryText=Color(0xFFF4FAFF),secondaryText=Color(0xFFD4DFF7),
+            textMuted=Color(0xFFA8BBD9),border=Color(0x4DC2DEFF),glass=true,pingGood=Color(0xFF81F1E6)
+        )
         AppTheme.NORDIC -> ThemeColors(
             background = Color(0xFF0B0E13),
             surface = Color(0xFF15191F),

@@ -66,6 +66,7 @@ pub(super) struct Advanced {
     confirm: String,
     message: String,
     diagnostic: String,
+    report: Option<Receiver<String>>,
     pub updates: super::updates::Updater,
 }
 pub(super) fn pick(
@@ -188,14 +189,28 @@ impl VpnApp {
             ui.label("Резервный сервер");
             save|=pick(ui,"backup",&self.settings.nodes,&mut self.settings.options.fallback,"Не использовать");
             ui.label("При включении любой опции проверяем туннель через Cloudflare (при сбое — GitHub) каждые 30 с. После двух ошибок — переподключение. Изменения действуют со следующего сеанса.");
-            if ui.button("Диагностика подключения").clicked(){
-                let test=match self.current_generated_config(){
-                    None=>"Проверьте выбранный сервер, DNS и назначения программ".to_owned(),
-                    Some(cfg)=>match crate::runner::check(&cfg){Ok(())=>"Конфигурация принята".to_owned(),Err(e)=>e}
-                };
-                let net=if crate::runner::probe::network().is_empty(){"Нет основного IPv4-маршрута"}else{"Сетевой маршрут найден"};
-                let port=if self.runner.is_running(){"Ядро работает"}else if std::net::TcpListener::bind(("127.0.0.1",self.settings.port)).is_ok(){"Порт свободен"}else{"Порт занят. Смените порт Mixed"};
-                self.advanced.diagnostic=format!("{net}\n{test}\n{port}");
+            if let Some(report)=self.advanced.report.as_ref().and_then(|r|r.try_recv().ok()){
+                self.advanced.diagnostic=report;self.advanced.report=None;
+            }
+            ui.small("При подключении проверяем TCP и UDP по ответу DNS 1.1.1.1 на example.com, TLS — по HTTPS через VPN.");
+            if ui.add_enabled(self.advanced.report.is_none(),egui::Button::new("Диагностика подключения")).clicked(){
+                let cfg=self.current_generated_config();
+                let probe=if self.runner.is_running(){self.features.probe.clone()}else{None};
+                let active_port=self.runner.current_port();
+                let port=self.settings.port;
+                let (tx,rx)=channel();
+                self.advanced.report=Some(rx);
+                self.advanced.diagnostic="Проверка…".to_owned();
+                thread::spawn(move||{
+                    let test=match cfg{
+                        None=>"Проверьте выбранный сервер, DNS и назначения программ".to_owned(),
+                        Some(cfg)=>match crate::runner::check(&cfg){Ok(())=>"Конфигурация принята".to_owned(),Err(e)=>e}
+                    };
+                    let net=if crate::runner::probe::network().is_empty(){"Нет основного IPv4-маршрута"}else{"Сетевой маршрут найден"};
+                    let port=if let Some(p)=active_port{format!("Порт сеанса · {p}")}else if std::net::TcpListener::bind(("127.0.0.1",port)).is_ok(){"Порт свободен".into()}else{"При запуске будет выбран свободный порт".into()};
+                    let checks=probe.map_or_else(||"Для проверки TCP, UDP, DNS и TLS подключитесь к серверу.".to_string(),|p|crate::runner::probe_net::diagnose(&p));
+                    let _=tx.send(format!("{net}\n{test}\n{port}\n{checks}"));
+                });
             }
             if !self.advanced.diagnostic.is_empty(){ui.label(&self.advanced.diagnostic);}
         });

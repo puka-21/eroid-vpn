@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone)]
 pub struct Probe {
-    port: u16,
-    password: String,
+    pub(super) port: u16,
+    pub(super) password: String,
 }
 impl Probe {
     pub fn new() -> Result<Self, String> {
@@ -67,6 +67,15 @@ impl Probe {
         let resp = req.call().ok()?;
         (resp.status() == code).then_some(resp)
     }
+    pub fn latency(&self) -> Option<i64> {
+        for alternate in [false, true] {
+            let at = Instant::now();
+            if self.request(false, alternate).is_some() {
+                return Some(at.elapsed().as_millis().max(1) as i64);
+            }
+        }
+        None
+    }
     pub fn healthy(&self) -> bool {
         self.request(false, false)
             .or_else(|| self.request(false, true))
@@ -84,6 +93,12 @@ impl Probe {
     }
 }
 pub fn measure(node: &Node, dns: &str) -> Result<f64, String> {
+    trial(node, dns, Probe::download)
+}
+pub fn latency(node: &Node, dns: &str) -> Option<i64> {
+    trial(node, dns, Probe::latency).ok()
+}
+fn trial<T>(node: &Node, dns: &str, run: fn(&Probe) -> Option<T>) -> Result<T, String> {
     if !crate::generator::supported_node(node) || !crate::generator::valid_dns(dns) {
         return Err("Проверьте TLS и DNS".into());
     }
@@ -107,10 +122,8 @@ pub fn measure(node: &Node, dns: &str) -> Result<f64, String> {
         if !matches!(engine.child.try_wait(), Ok(None)) {
             break;
         }
-        if std::net::TcpStream::connect(("127.0.0.1", probe.port)).is_ok() {
-            return probe
-                .download()
-                .ok_or_else(|| "Нет ответа от сервера или узла проверки".into());
+        if super::ports::owned(probe.port, engine.child.id()) {
+            return run(&probe).ok_or_else(|| "Нет ответа от сервера или узла проверки".into());
         }
         thread::sleep(Duration::from_millis(60));
     }
@@ -161,6 +174,7 @@ mod tests {
             _proxy: None,
         };
         thread::sleep(Duration::from_secs(1));
+        println!("{}", super::super::probe_net::diagnose(&p));
         assert!(p.healthy());
         let mbps = p.download().unwrap();
         println!("Local loopback download {mbps:.1} Mbit/s");

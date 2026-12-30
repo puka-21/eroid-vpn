@@ -106,6 +106,8 @@ pub(super) struct Features {
     pub section: u8,
     pub page: Option<(ViewScreen, Instant)>,
     pub probe: Option<Probe>,
+    pub samples: std::collections::HashMap<String, (i64, Instant)>,
+    pub ping_message: String,
     pub auto: Option<Receiver<Vec<(String, Option<i64>)>>>,
     pub skip_once: bool,
     pub starred: bool,
@@ -135,18 +137,35 @@ fn threshold(expires: u64, time: u64) -> Option<u64> {
     let d = expires.saturating_sub(time).div_ceil(86400);
     [0, 1, 3, 7].into_iter().find(|&n| d <= n)
 }
-fn best(nodes: &[Node]) -> Option<usize> {
+fn best(nodes: &[Node], latency: impl Fn(usize) -> Option<i64>) -> Option<usize> {
     nodes
         .iter()
         .enumerate()
-        .filter(|(_, n)| !crate::pinger::udp_only(n) && crate::generator::supported_node(n))
-        .filter_map(|(i, n)| n.ping.filter(|p| *p > 0).map(|p| (i, p)))
+        .filter(|(_, n)| crate::generator::supported_node(n))
+        .filter_map(|(i, _)| latency(i).filter(|p| *p > 0).map(|p| (i, p)))
         .min_by_key(|(_, p)| *p)
         .map(|(i, _)| i)
 }
 impl VpnApp {
     pub(super) fn pick_best(&mut self) {
         let nodes = self.settings.nodes.clone();
+        let samples = &self.features.samples;
+        if let Some((idx, _)) = nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, n)| {
+                let (ms, ts) = samples.get(&n.key())?;
+                (*ms > 0 && ts.elapsed().as_secs() < 600).then_some((i, *ms))
+            })
+            .min_by_key(|v| v.1)
+        {
+            self.settings.selected_idx = Some(idx);
+            self.save_settings();
+            self.features.skip_once = true;
+            self.toggle_connection();
+            self.features.skip_once = false;
+            return;
+        }
         let (tx, rx) = channel();
         self.features.auto = Some(rx);
         self.error_banner = None;
@@ -174,9 +193,7 @@ impl VpnApp {
                 {
                     self.error_banner = Some("Список обновился. Подключитесь ещё раз.".into())
                 } else {
-                    for (n, (_, p)) in self.settings.nodes.iter_mut().zip(results) {
-                        n.ping = p
-                    }
+                    // TCP fallback scores are never displayed as end-to-end VPN latency.
                     let measured = self
                         .settings
                         .nodes
@@ -193,7 +210,7 @@ impl VpnApp {
                         })
                         .max_by(|a, b| a.1.total_cmp(&b.1))
                         .map(|(i, _)| i);
-                    if let Some(i) = best(&self.settings.nodes).or(measured) {
+                    if let Some(i) = best(&self.settings.nodes, |i| results[i].1).or(measured) {
                         self.settings.selected_idx = Some(i);
                         self.save_settings();
                         self.features.skip_once = true;
@@ -201,7 +218,7 @@ impl VpnApp {
                         self.features.skip_once = false;
                     } else {
                         self.error_banner =
-                            Some("Нет ответа по TCP. Для UDP замерьте скорость или выберите сервер вручную.".into())
+                            Some("Нет ответа по TCP. Выполните «Пинг через VPN» или выберите сервер вручную.".into())
                     }
                 }
             }
@@ -578,6 +595,6 @@ mod tests {
         let mut nodes = vec![n; 3];
         nodes[0].ping = Some(55);
         nodes[2].ping = Some(18);
-        assert_eq!(best(&nodes), Some(2));
+        assert_eq!(best(&nodes, |i| nodes[i].ping), Some(2));
     }
 }

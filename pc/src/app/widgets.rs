@@ -479,6 +479,7 @@ pub fn server(
             c.text_secondary,
         );
         let (ping, col) = match node.ping {
+            Some(ms) if ms < 0 => ("Сбой".into(), c.warning),
             Some(ms) => (
                 format!("{ms} мс"),
                 if ms <= 180 { c.success } else { c.warning },

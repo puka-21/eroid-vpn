@@ -63,6 +63,7 @@ val Node.udpOnly: Boolean get() = when (type) {
 
 enum class AppTheme(val displayName: String) {
     NORDIC("EROID Lime"),
+    GLASS("Aurora Glass"),
     OLED("Void OLED"),
     CYBERPUNK("Cyberpunk Neon"),
     EMERALD("Emerald Mint"),
@@ -99,6 +100,7 @@ data class CoreConfig(
     var utlsFingerprint: String = "chrome",
     var mtu: Int = 1420,
     val localProxy:Boolean = false,
+    val batterySaver:Boolean = false,
     val rules: List<com.eroid.vpn.core.GeoRule> = emptyList(),
     var reconnect: Boolean = false,
     var fallback: String? = null,

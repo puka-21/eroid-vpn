@@ -19,6 +19,21 @@ pub struct ThemeColors {
 
 pub fn get_theme_colors(theme: AppTheme) -> ThemeColors {
     match theme {
+        AppTheme::Glass => ThemeColors {
+            bg: Color32::from_rgb(8, 15, 33),
+            surface: Color32::from_rgba_unmultiplied(32, 50, 80, 130),
+            surface_elevated: Color32::from_rgb(38, 57, 90),
+            surface_hover: Color32::from_rgb(52, 73, 111),
+            border: Color32::from_rgba_unmultiplied(194, 222, 255, 78),
+            accent: Color32::from_rgb(129, 241, 230),
+            text_primary: Color32::from_rgb(244, 250, 255),
+            text_secondary: Color32::from_rgb(212, 223, 247),
+            text_muted: Color32::from_rgb(168, 187, 217),
+            accent_dark: Color32::from_rgb(129, 241, 230).gamma_multiply(0.38),
+            success: Color32::from_rgb(129, 241, 230),
+            warning: Color32::from_rgb(255, 199, 112),
+            danger: Color32::from_rgb(255, 145, 158),
+        },
         AppTheme::Nordic => ThemeColors {
             bg: Color32::from_rgb(11, 14, 19),
             surface: Color32::from_rgb(21, 25, 31),
@@ -94,5 +109,35 @@ pub fn get_theme_colors(theme: AppTheme) -> ThemeColors {
             warning: Color32::from_rgb(255, 164, 64),
             danger: Color32::from_rgb(255, 114, 125),
         },
+    }
+}
+
+use eframe::egui::{Mesh, Painter, Pos2, Rect, Vec2};
+pub fn glow(p: &Painter, center: Pos2, radius: f32, tint: Color32) {
+    let mut mesh = Mesh::default();
+    mesh.colored_vertex(center, tint);
+    for i in 0..=64u32 {
+        let v = Vec2::angled(std::f32::consts::TAU * i as f32 / 64.);
+        mesh.colored_vertex(center + v * radius, Color32::TRANSPARENT);
+        if i > 0 {
+            mesh.add_triangle(0, i, i + 1);
+        }
+    }
+    p.add(mesh);
+}
+pub fn aurora(p: &Painter, r: Rect, focus: f32) {
+    let size = r.width().max(r.height() * 0.55);
+    for (x, y, spread, col) in [
+        (focus, 0.02, 0.81, [60, 161, 181, 128]),
+        (1.02, 0.50, 0.77, [99, 86, 197, 158]),
+        (0.02, 0.84, 0.67, [53, 108, 178, 102]),
+    ] {
+        let [red, g, b, a] = col;
+        glow(
+            p,
+            r.min + Vec2::new(r.width() * x, r.height() * y),
+            size * spread,
+            Color32::from_rgba_unmultiplied(red, g, b, a),
+        );
     }
 }

@@ -193,9 +193,17 @@ class MainActivity : ComponentActivity() {
         var filter by remember { mutableStateOf<String?>(null) }
         var loading by remember { mutableStateOf(false) }
         var pinging by remember { mutableStateOf(false) }
-        val profiles = settings.subscriptions
+        val samples by EroidVpnService.latencies.collectAsState()
+        val profiles=remember(settings.subscriptions,samples){settings.subscriptions.map { profile ->
+            profile.copy(servers=profile.servers.map { node ->node.copy(pingMs=samples[node.key()]?.first) })
+        }}
         val nodes = remember(profiles) { profiles.flatMap { it.servers } }
         val selected = nodes.getOrNull(settings.selectedNodeIndex)
+        val currentIndex=remember(status,active,profiles,settings.selectedNodeIndex){
+            val key=active?.key()
+            if(status==VpnStatus.CONNECTED && key!=null)nodes.indexOfFirst{it.key()==key}
+            else settings.selectedNodeIndex
+        }
         val measuring by EroidVpnService.measuring.collectAsState()
         val busy = loading || pinging || measuring != null
 
@@ -236,23 +244,26 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        var askPing by remember{mutableStateOf(false)}
         fun ping() {
-            if (busy || nodes.isEmpty()) return
-            pinging = true
-            scope.launch {
-                try {
-                    val tester = PingTester()
-                    val updated = profiles.map { profile ->
-                        val measured = profile.servers.chunked(12).flatMap { group ->
-                            group.map { server -> async { server.copy().also { tester.testPing(it) } } }.awaitAll()
-                        }
-                        profile.copy(servers = measured)
-                    }
-                    save(settings.copy(subscriptions = updated))
-                } finally { pinging = false }
-            }
+            if(busy || nodes.isEmpty())return
+            if (status==VpnStatus.CONNECTED) {
+                pinging=true
+                scope.launch{
+                    try {
+                        val ms=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){EroidVpnService.pingActive()}
+                        toast(ms?.let{"Пинг через VPN · $it мс"}?:"Нет ответа через VPN")
+                    }finally{pinging=false}
+                }
+            }else if(status==VpnStatus.DISCONNECTED||status==VpnStatus.ERROR)askPing=true
+            else toast("Дождитесь подключения или отключите VPN")
         }
-
+        fun startPing(index:Int){
+            askPing=false
+            val intent=Intent(this,EroidVpnService::class.java).setAction(EroidVpnService.ACTION_TEST)
+                .putExtra("index",index).putExtra("latency",true)
+            runCatching { ContextCompat.startForegroundService(this,intent) }.onFailure { toast("Не удалось начать проверку") }
+        }
         fun servers(url: String? = null) {
             filter = url
             page = Page.Servers
@@ -270,18 +281,24 @@ class MainActivity : ComponentActivity() {
         }
         BackHandler(page != Page.Home) { page = if(page==Page.Traffic) Page.Protection else Page.Home }
         EroidVpnTheme(settings.theme, settings.accent) {
+            if(askPing) AlertDialog(onDismissRequest={askPing=false},title={Text("Пинг через VPN")},
+                text={Text("Проверим HTTPS через каждый выбранный сервер, включая Hysteria и TUIC. Используем Cloudflare, при сбое — GitHub. Результаты появятся в списке серверов.")},
+                confirmButton={Column {
+                    TextButton({startPing(settings.selectedNodeIndex)}){Text("Выбранный сервер")}
+                    if(nodes.size>1)TextButton({startPing(-1)}){Text("Все серверы · ${nodes.size}")}
+                }},dismissButton={TextButton({askPing=false}){Text("Отмена")}})
             Shell(page, { if (it == Page.Servers) servers() else page = it },
                 scan = { scan = true; page = Page.Subscriptions }) {
                 key(page) {
                     val entrance = remember { Animatable(0f) }
-                    LaunchedEffect(Unit) { entrance.animateTo(1f, tween(180)) }
+                    LaunchedEffect(Unit) { entrance.animateTo(1f, tween(if(settings.theme==AppTheme.GLASS)340 else 180)) }
                     Box(Modifier.fillMaxSize().graphicsLayer {
                         alpha = .35f + .65f * entrance.value
                         translationY = 7.dp.toPx() * (1f - entrance.value)
                     }) {
                 when (page) {
                     Page.Home -> Dashboard(
-                        status, active, if(settings.autoBest && active!=null) active else selected, profiles, settings.selectedNodeIndex, pinging, busy,
+                        status, active, if(settings.autoBest && active!=null) active else selected, profiles, currentIndex, pinging, busy,
                         settings.core.traffic, activeTraffic,settings.core.fallback,settings.core.localProxy,
                         switchMode={ value ->
                             if(value && settings.core.traffic.mode!=TrafficMode.ALL){
@@ -296,7 +313,7 @@ class MainActivity : ComponentActivity() {
                         select = { i -> save(settings.copy(selectedNodeIndex = i,autoBest=false)) },
                         toggle = {
                             when {
-                                measuring != null -> toast("Сначала завершите проверку скорости")
+                                measuring != null -> toast("Сначала завершите проверку серверов")
                                 status == VpnStatus.CONNECTED || status == VpnStatus.CONNECTING || status == VpnStatus.BLOCKED -> disconnect()
                                 status == VpnStatus.DISCONNECTING -> Unit
                                 settings.core.traffic.empty -> {
@@ -309,7 +326,7 @@ class MainActivity : ComponentActivity() {
                         }
                     )
                     Page.Servers -> ServerList(
-                        profiles, settings.selectedNodeIndex, filter, busy, pinging, settings, ::save,
+                        profiles, currentIndex, filter, busy, pinging, settings, ::save,
                         onFilter = { filter = it },
                         refresh = { refresh(profiles.map { it.url }) }, ping = ::ping,
                         add = { page = Page.Subscriptions },

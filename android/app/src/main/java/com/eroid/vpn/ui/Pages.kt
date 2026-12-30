@@ -149,7 +149,7 @@ fun ServerList(profiles: List<SubscriptionProfile>, current: Int, filter: String
         }
         when(settings.sorting) {
             1 -> rows.sortedBy { it.third.name.lowercase() }
-            2 -> rows.sortedBy { it.third.pingMs ?: Long.MAX_VALUE }
+            2 -> rows.sortedBy { it.third.pingMs?.takeIf{ms->ms>0} ?: Long.MAX_VALUE }
             3 -> rows.sortedByDescending { it.third.key() in favorites }
             4 -> rows.sortedByDescending { scores[it.third.key()] ?: -1.0 }
             else -> rows
@@ -163,11 +163,11 @@ fun ServerList(profiles: List<SubscriptionProfile>, current: Int, filter: String
             } else {
                 SpeedControls(current,profiles.sumOf { it.servers.size },busy)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Action(if (pinging) "Замер…" else "Замерить пинг",!busy,click = ping)
+                    Action(if (pinging) "Замер…" else "Пинг через VPN",!busy,click = ping)
                     Action("Обновить все",!busy,click = refresh)
                 }
                 Toggle("Лучший пинг при подключении",settings.autoBest) { save(settings.copy(autoBest=it)) }
-                if(settings.autoBest) Text("Задержка TCP по всем подпискам. Если нет ответа TCP, используется самый быстрый UDP-сервер из замеренных.",fontSize=13.sp,color=c.textMuted)
+                if(settings.autoBest) Text("Сначала пинг через VPN за 10 минут, затем проверка TCP или замер скорости UDP.",fontSize=13.sp,color=c.textMuted)
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     val choices=listOf("Порядок подписки","По имени","По пингу","Избранные сверху","По скорости")
                     Box(Modifier.weight(1f)){ Choice(choices.getOrElse(settings.sorting){choices.first()},choices){save(settings.copy(sorting=it))} }
@@ -200,7 +200,7 @@ fun ServerList(profiles: List<SubscriptionProfile>, current: Int, filter: String
                     val ms = node.pingMs
                     Column(horizontalAlignment=Alignment.End) {
                         scores[key]?.let { Text(if (it<0) "Сбой" else "%.1f Мбит/с".format(it),fontSize=12.sp,color=if(it<0)c.pingBad else c.primary) }
-                        Text(ms?.let { "$it мс" } ?: if(node.udpOnly)"UDP" else "—",color = when { ms == null -> c.textMuted; ms < 120 -> c.pingGood; else -> c.pingMedium })
+                        Text(ms?.let { if(it<0)"Сбой" else "$it мс" } ?: if(node.udpOnly)"UDP" else "—",color = when { ms == null -> c.textMuted; ms<0->c.pingBad; ms < 120 -> c.pingGood; else -> c.pingMedium })
                     }
                     IconButton({save(settings.copy(favorites=if(favorite)settings.favorites-key else settings.favorites+key))},Modifier.size(42.dp)) {
                         Icon(if(favorite) Icons.Outlined.Star else Icons.Outlined.StarBorder, "Избранное",tint=if(favorite)c.primary else c.textMuted)

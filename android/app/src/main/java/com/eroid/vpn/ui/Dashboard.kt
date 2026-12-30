@@ -36,10 +36,29 @@ import com.eroid.vpn.ui.theme.LocalThemeColors
 
 enum class Page { Home, Servers, Subscriptions, Settings, Protection, Traffic, Logs }
 
+private fun Modifier.frost(glass:Boolean,radius:Int):Modifier {
+    if(!glass)return this
+    val shape=RoundedCornerShape(radius.dp)
+    return this.background(Brush.linearGradient(listOf(Color(0x23FFFFFF), Color(0x040A1122), Color(0x155ED5FF))),shape)
+        .border(1.dp,Brush.linearGradient(listOf(Color(0x85EEF7FF),Color(0x163DA9F3),Color(0x54C4C8FF))),shape)
+}
+
 @Composable
 fun Shell(page: Page, navigate: (Page) -> Unit, scan: () -> Unit, content: @Composable () -> Unit) {
     val c = LocalThemeColors.current
-    Column(Modifier.fillMaxSize().background(c.background).safeDrawingPadding().imePadding(),
+    val focus=when(page){Page.Home->.18f;Page.Servers->.38f;Page.Protection,Page.Traffic->.64f;else->.86f}
+    val glow=animateFloatAsState(focus,tween(550),label="glass")
+    Column(Modifier.fillMaxSize().background(c.background).drawBehind {
+        if(c.glass){
+            val w=size.width; val h=size.height
+            fun light(x:Float,y:Float,r:Float,color:Color){
+                drawRect(Brush.radialGradient(listOf(color,Color.Transparent),Offset(x*w,y*h),r*maxOf(w,h*.55f)))
+            }
+            light(glow.value,.02f,.81f,Color(0x803CA1B5))
+            light(1.02f,.5f,.77f,Color(0x9E6356C5))
+            light(.02f,.84f,.67f,Color(0x66356CB2))
+        }
+    }.safeDrawingPadding().imePadding(),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.widthIn(max = 700.dp).fillMaxWidth().height(56.dp).padding(start = 18.dp,end = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -78,8 +97,8 @@ fun Shell(page: Page, navigate: (Page) -> Unit, scan: () -> Unit, content: @Comp
 @Composable
 fun Panel(content: @Composable ColumnScope.() -> Unit) {
     val c = LocalThemeColors.current
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-        color = c.surface.copy(.85f), border = BorderStroke(1.dp, c.border)) {
+    Surface(Modifier.fillMaxWidth().frost(c.glass,16), shape = RoundedCornerShape(16.dp),
+        color = if(c.glass)c.surface else c.surface.copy(.85f), border = if(c.glass)null else BorderStroke(1.dp, c.border)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
     }
 }
@@ -171,7 +190,7 @@ private fun Connection(status: VpnStatus, selected: Node?, active: Node?, traffi
             kotlinx.coroutines.delay(1000)
         }
     }
-    Column(Modifier.fillMaxWidth().background(c.surface,RoundedCornerShape(22.dp)).padding(horizontal = 18.dp,vertical = 16.dp),
+    Column(Modifier.fillMaxWidth().background(c.surface,RoundedCornerShape(22.dp)).frost(c.glass,22).padding(horizontal = 18.dp,vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(6.dp).background(tint,CircleShape))
@@ -197,7 +216,7 @@ private fun Connection(status: VpnStatus, selected: Node?, active: Node?, traffi
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(),5.dp.toPx()))))
             drawContext.canvas.restore()
         },contentAlignment = Alignment.Center) {
-            Box(Modifier.size(101.dp).clip(CircleShape).background(button).clickable(
+            Box(Modifier.size(101.dp).clip(CircleShape).then(if(c.glass) Modifier.background(Brush.linearGradient(listOf(Color.White,button,Color(0xFFA2BAFF)))) else Modifier.background(button)).clickable(
                 enabled = status != VpnStatus.DISCONNECTING, onClick = toggle),contentAlignment = Alignment.Center) {
                 Icon(Icons.Outlined.PowerSettingsNew, when { blocked -> "Снять блокировку"; connected -> "Отключить VPN"
                     pending -> "Отменить"; else -> "Подключить VPN" }, Modifier.size(62.dp), tint = Color(0xFF10150D))
@@ -210,7 +229,8 @@ private fun Connection(status: VpnStatus, selected: Node?, active: Node?, traffi
         Text(when {
             blocked -> "Ядро остановлено. Отключите VPN, чтобы снять блокировку."
             connected && active != null && active.key() == backupId -> "Резерв · ${active.name.take(28)}"
-            connected && (activeTraffic != traffic || active?.key() != selected?.key()) -> "Настройки изменились. Переподключитесь"
+            connected && activeTraffic != traffic -> "Настройки изменились. Переподключитесь"
+            connected && active!=null && active.key()!=selected?.key() -> "Сейчас · ${active.name.take(32)}"
             connected && proxy!=null -> "Только для настроенных приложений"
                         connected -> active?.name?.take(36) ?: "Туннель активен"
             pending -> "Подождите…"
@@ -258,8 +278,8 @@ private fun ServerEntry(node: Node, chosen: Boolean, select: () -> Unit) {
             },fontSize = 11.sp, lineHeight = 17.sp,color = c.secondaryText)
         }
         val ms = node.pingMs
-        Text(ms?.let { "$it мс" } ?: "—",fontSize = 12.sp,fontWeight = FontWeight.Medium,
-            color = when { ms == null -> c.textMuted; ms > 180 -> c.pingMedium; else -> c.pingGood })
+        Text(ms?.let { if(it<0)"Сбой" else "$it мс" } ?: "—",fontSize = 12.sp,fontWeight = FontWeight.Medium,
+            color = when { ms == null -> c.textMuted; ms<0->c.pingBad; ms > 180 -> c.pingMedium; else -> c.pingGood })
         if (chosen) Icon(Icons.Outlined.CheckCircle,"Выбрано",Modifier.size(16.dp),tint = c.primary)
         else Box(Modifier.size(14.dp).background(c.textMuted.copy(.4f),CircleShape))
     }
@@ -322,7 +342,7 @@ fun Dashboard(status: VpnStatus, active: Node?, selected: Node?, profiles: List<
                 Box {
                     IconButton({menu=true}) { Icon(Icons.Outlined.MoreHoriz,"Ещё") }
                     DropdownMenu(menu,{menu=false}) {
-                        DropdownMenuItem({Text("Измерить задержку")},{menu=false;ping()}, enabled = selected != null && !busy)
+                        DropdownMenuItem({Text("Пинг через VPN")},{menu=false;ping()}, enabled = selected != null && !busy)
                         DropdownMenuItem({Text("Управление подписками")},{menu=false;navigate(Page.Subscriptions)})
                         DropdownMenuItem({Text("Маршрутизация")},{menu=false;navigate(Page.Protection)})
                         DropdownMenuItem({Text("Журнал")},{menu=false;navigate(Page.Logs)})

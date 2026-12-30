@@ -52,6 +52,31 @@ import java.net.NetworkInterface
 class EroidVpnService : VpnService(), PlatformInterface {
 
     companion object {
+        internal fun cycle(index:Int,step:Int,count:Int):Int{
+            require(count>0)
+            return if(index !in 0 until count)0 else (index+step+count)%count
+        }
+        private const val PREVIOUS="com.eroid.vpn.PREVIOUS"
+        private const val NEXT="com.eroid.vpn.NEXT"
+        private val _latencies=MutableStateFlow<Map<String,Pair<Long,Long>>>(emptyMap())
+        val latencies=_latencies.asStateFlow()
+        private fun record(node:Node,ms:Long?){
+            _latencies.value=_latencies.value+(node.key() to ((ms ?: -1L) to android.os.SystemClock.elapsedRealtime()))
+        }
+        fun diagnostics():String{
+            val p=locationProbe?.takeIf{_status.value==VpnStatus.CONNECTED}
+                ?: return "Для проверки TCP, UDP, DNS и TLS подключитесь к серверу."
+            val result=com.eroid.vpn.core.NetworkCheck.diagnose(p)
+            return if(p===locationProbe && _status.value==VpnStatus.CONNECTED)result else "Подключение изменилось. Повторите проверку."
+        }
+        fun pingActive():Long?{
+            val p=locationProbe?.takeIf{_status.value==VpnStatus.CONNECTED}?:return null
+            val node=_currentNode.value?:return null
+            val ms=p.latency()
+            if(p!==locationProbe || _status.value!=VpnStatus.CONNECTED || _currentNode.value!=node)return null
+            record(node,ms)
+            return ms
+        }
         const val ACTION_TEST = "com.eroid.vpn.TEST"
         private val _measuring = MutableStateFlow<String?>(null)
         val measuring = _measuring.asStateFlow()
@@ -106,12 +131,44 @@ class EroidVpnService : VpnService(), PlatformInterface {
     @Volatile private var stopping = false
     private var destroyed = false
     private var lastStartId = 0
+    private var sessionConfig:CoreConfig?=null
+    private var sessionNodes:List<Node> = emptyList()
+    private fun locked()=getSharedPreferences("access",MODE_PRIVATE).getBoolean("lock",false)
+
+    private fun switchServer(step:Int){
+        val config=sessionConfig ?: return
+        val prev=startJob ?: return
+        if(locked() || _status.value!=VpnStatus.CONNECTED || sessionNodes.size<2)return
+        val currentKey=_currentNode.value?.key()
+        val index=sessionNodes.indexOfFirst { it.key()==currentKey }
+        val target=sessionNodes[cycle(index,step,sessionNodes.size)]
+        _status.value=VpnStatus.CONNECTING
+        ++generation
+        activeProbe?.cancel()
+        locationProbe=null
+        _speed.value=null
+        prev.cancel()
+        startJob=scope.launch {
+            try {
+                getSystemService(android.app.NotificationManager::class.java).notify(NOTIFICATION_ID,createNotification("Смена сервера…"))
+                prev.join()
+                withContext(Dispatchers.IO){ runner.stop() }
+                ensureActive()
+                maintain(target,config)
+            }catch(e:CancellationException){throw e}
+            catch(_:Exception){engineStopped()}
+        }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
         if (stopping) return START_NOT_STICKY
+        if (intent?.action==NEXT || intent?.action==PREVIOUS) {
+            if(startJob==null)stopVpn() else switchServer(if(intent.action==NEXT)1 else -1)
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_TEST) {
-            if (startJob == null) benchmark(intent.getIntExtra("index",-2))
+            if (startJob == null) benchmark(intent.getIntExtra("index",-2),intent.getBooleanExtra("latency",false))
             return START_NOT_STICKY
         }
         if (intent == null || intent.action !in listOf(ACTION_START,ACTION_WATCH)) {
@@ -129,7 +186,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
         val manager = getSystemService(UsageStatsManager::class.java)
         var since = System.currentTimeMillis()
         while (!stopping) {
-            delay(1100L)
+            delay(if(sessionConfig?.batterySaver==true) 3500L else 1100L)
             check(usageGranted(this))
             val until = System.currentTimeMillis()
             val found = withContext(Dispatchers.IO) {
@@ -149,6 +206,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
 
     private var monitored = emptySet<String>()
     private fun startVpn(node: Node, core: CoreConfig, watch: Boolean) {
+        sessionConfig=core
         _waiting.value = watch
         _status.value = VpnStatus.CONNECTING
         _currentNode.value = node
@@ -182,7 +240,11 @@ class EroidVpnService : VpnService(), PlatformInterface {
                 val settings = withContext(Dispatchers.IO) { prefs.loadSettings() }
                 val nodes = settings.subscriptions.flatMap { it.servers }
                 val selected = if (watch) requireNotNull(nodes.getOrNull(settings.selectedNodeIndex)) else node
-                val chosen = if (settings.autoBest) {
+                val now=android.os.SystemClock.elapsedRealtime()
+                val measured=if (settings.autoBest)nodes.mapNotNull { n ->
+                    _latencies.value[n.key()]?.takeIf{it.first>0 && now-it.second in 0L..600000L}?.let{it.first to n}
+                }.minByOrNull{it.first}?.second else null
+                val chosen = measured ?: if (settings.autoBest) {
                     log("Выбор по задержке TCP…")
                     val tester = PingTester()
                     val candidates = nodes.filterNot { it.udpOnly }
@@ -191,7 +253,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
                     }
                     results.minByOrNull { it.first }?.second ?: nodes.filter{it.udpOnly && (_results.value[it.key()] ?: -1.0)>0}
                         .maxByOrNull{_results.value[it.key()] ?: -1.0} ?: run {
-                        log("Нет ответа по TCP. Для UDP проверьте скорость или выберите сервер вручную.")
+                        log("Нет ответа по TCP. Замерьте пинг через VPN или выберите сервер вручную.")
                         stopVpn(failed=true)
                         return@launch
                     }
@@ -221,30 +283,50 @@ class EroidVpnService : VpnService(), PlatformInterface {
             // Only user-selected datasets are loaded by ConfigGenerator.
             PreferencesManager(applicationContext).loadSettings().subscriptions.flatMap { it.servers }
         }
+        sessionConfig=core
+        sessionNodes=(profiles+node).distinctBy{it.key()}
         val fallback = core.fallback?.let { id -> profiles.firstOrNull { it.key() == id && id != node.key() } }
         if (core.fallback != null && fallback == null) log("Резервный сервер недоступен или совпадает с основным")
         val monitor = core.reconnect || fallback != null
-        val proxySession=if (core.localProxy) withContext(Dispatchers.IO) {ProxySession.create()} else null
-        _localProxy.value=proxySession
-        val probe = withContext(Dispatchers.IO) {Probe()}
-        locationProbe=probe
-        activeProbe=probe
+        var proxySession=if (core.localProxy) _localProxy.value ?: withContext(Dispatchers.IO) {ProxySession.create()} else null
+        suspend fun probeBusy(port:Int)=withContext(Dispatchers.IO) {
+            runCatching { java.net.ServerSocket().use{it.bind(InetSocketAddress("127.0.0.1",port))} }.isFailure
+        }
+        var retries=0
+        var probe=withContext(Dispatchers.IO){Probe(proxySession?.port)}
         var current = node
         var failures = 0
         while (!stopping) {
+            if(probeBusy(probe.port) || (core.localProxy && proxySession!=null && probeBusy(proxySession.port))){
+                if(core.localProxy)proxySession=withContext(Dispatchers.IO){ProxySession.create()}
+                probe=withContext(Dispatchers.IO){Probe(proxySession?.port)}
+            }
+            activeProbe=probe
+            _localProxy.value=proxySession
             val token = ++generation
             val started = withContext(Dispatchers.IO) {
                 val json = ConfigGenerator().generateJson(current, core, java.io.File(filesDir,"rules"), profiles,proxySession)
                 ensureActive()
-                runner.start(probe.attach(json,false),this@EroidVpnService, rates = { rates ->
+                runner.start(probe.attach(json,false),this@EroidVpnService,saver=core.batterySaver, rates = { rates ->
                     if (!stopping && token == generation) _speed.value = rates
                 }) {
                     scope.launch { if (token == generation) engineStopped() }
                 }
             }
-            if (!started && (!monitor || vpnInterface == null)) { stopVpn(failed = true); return }
+            if (!started && retries++<2 && (probeBusy(probe.port) || proxySession?.let{probeBusy(it.port)}==true)){
+                ++generation
+                withContext(Dispatchers.IO){runner.stop()}
+                probe=withContext(Dispatchers.IO){Probe(proxySession?.port)}
+                continue
+            }
+            if (!started && (!monitor || vpnInterface == null)) {
+                if(vpnInterface!=null)engineStopped() else stopVpn(failed=true)
+                return
+            }
             if (stopping) return
             if (started && _status.value != VpnStatus.BLOCKED) {
+                retries=0
+                locationProbe=probe
                 _currentNode.value = current
                 connectedAt = android.os.SystemClock.elapsedRealtime()
                 _status.value = VpnStatus.CONNECTED
@@ -256,7 +338,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
             var next = 0L
             var misses = 0
             while (!stopping && _status.value == VpnStatus.CONNECTED) {
-                delay(2500)
+                delay(if(core.batterySaver) 7500L else 2500L)
                 val network = findPhysicalNetwork()
                 if (network != physical) {
                     physical = network
@@ -274,7 +356,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
                     if (misses >= 2) break
                     runner.resetNetwork()
                 }
-                next = android.os.SystemClock.elapsedRealtime() + if (ok) 30000 else 4000
+                next = android.os.SystemClock.elapsedRealtime() + if (ok && core.batterySaver) 120000 else if (ok) 30000 else 4000
             }
             if (stopping) return
             while (findPhysicalNetwork() == null) delay(3000)
@@ -290,12 +372,12 @@ class EroidVpnService : VpnService(), PlatformInterface {
         }
     }
 
-    private fun benchmark(index: Int) {
+    private fun benchmark(index: Int, latency:Boolean) {
         if (_status.value !in listOf(VpnStatus.DISCONNECTED, VpnStatus.ERROR)) return
         _measuring.value = "Подготовка…"
         (application as EroidApplication).createNotificationChannel()
         try {
-            startForeground(NOTIFICATION_ID,createNotification("Проверка скорости"))
+            startForeground(NOTIFICATION_ID,createNotification(if(latency)"Пинг через VPN" else "Проверка скорости"))
         } catch (_:Exception) { stopVpn(failed=true);return }
         startJob = scope.launch {
             try {
@@ -305,16 +387,19 @@ class EroidVpnService : VpnService(), PlatformInterface {
                     val targets = if (index == -1) nodes else listOfNotNull(nodes.getOrNull(index))
                     for ((i, n) in targets.withIndex()) {
                         ensureActive()
-                        _measuring.value = "Замер ${i+1} / ${targets.size}"
+                        _measuring.value = (if (latency) "Пинг" else "Скорость")+" ${i+1} / ${targets.size}"
                         val value = try {
                             val test = Probe()
                             activeProbe=test
                             ensureActive()
                             val cfg = ConfigGenerator().generateJson(n, CoreConfig(dnsRemote=saved.core.dnsRemote))
-                            if (runner.start(test.attach(cfg,true),this@EroidVpnService,false,{},{})) test.measure(true) else null
+                            if (runner.start(test.attach(cfg,true),this@EroidVpnService,false,false,{},{})) {
+                            if (latency) test.measure(false) else test.measure(true)
+                        } else null
                         } catch (e:CancellationException) { throw e }
                         catch (_:Exception) { null } finally { runner.stop() }
-                        _results.value = _results.value + (n.key() to (value ?: -1.0))
+                        ensureActive()
+                    if(latency)record(n,value?.toLong()) else _results.value = _results.value + (n.key() to (value ?: -1.0))
                     }
                 }
             } finally { if (!stopping) stopVpn() }
@@ -714,8 +799,23 @@ class EroidVpnService : VpnService(), PlatformInterface {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val canSwitch=_status.value==VpnStatus.CONNECTED && sessionNodes.size>1 && !locked()
+        val current=_currentNode.value
+        val currentKey=current?.key()
+        val ordinal=if(canSwitch)sessionNodes.indexOfFirst{it.key()==currentKey}+1 else 0
+        val title=if(canSwitch && current!=null) "EROID · $ordinal/${sessionNodes.size} · ${current.name.filterNot(Char::isISOControl).take(48)}" else "EROID VPN"
+        fun action(code:Int,id:String)=PendingIntent.getService(this,code,
+            Intent(this,EroidVpnService::class.java).setAction(id),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return NotificationCompat.Builder(this, EroidApplication.CHANNEL_ID)
-            .setContentTitle("EROID VPN")
+            .setContentTitle(title)
+            .setOnlyAlertOnce(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .apply {
+                if(canSwitch){
+                    addAction(0,"Назад",action(2,PREVIOUS))
+                    addAction(0,"Вперёд",action(3,NEXT))
+                }
+            }
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_vpn)
             .setContentIntent(pLaunch)

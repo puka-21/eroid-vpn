@@ -269,7 +269,7 @@ impl VpnApp {
         }
         if self.subs.changed {
             self.save_settings();
-            self.start_ping_all();
+            self.features.samples.clear();
         }
     }
 

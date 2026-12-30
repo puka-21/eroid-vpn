@@ -120,7 +120,7 @@ pub fn prepare(text: &str) -> Result<Vec<Rule>, String> {
                     .build()
                     .get(&url)
                     .set("Accept", "application/vnd.github.raw+json")
-                    .set("User-Agent", "EROID-VPN/1.7")
+                    .set("User-Agent", "EROID-VPN/1.8")
                     .call()
                     .map_err(|_| {
                         format!("{kind}:{key} — проверьте имя набора и доступ к GitHub")

@@ -11,6 +11,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 struct Plan {
+    key: String,
     name: String,
     config: serde_json::Value,
 }
@@ -51,6 +52,7 @@ impl Recovery {
         let probe = Probe::new()?;
         probe.attach(cfg, false);
         let mut plans = vec![Plan {
+            key: n.key(),
             name: display_name(&n.name),
             config: cfg.clone(),
         }];
@@ -58,6 +60,7 @@ impl Recovery {
             let mut config = crate::generator::routed(s, other)?;
             probe.attach(&mut config, false);
             plans.push(Plan {
+                key: other.key(),
                 name: display_name(&other.name),
                 config,
             });
@@ -166,7 +169,8 @@ impl VpnApp {
                 self.log_tx.clone(),
             ) {
                 Ok(()) => {
-                    self.session.begin(rec.mode, plan.name.clone());
+                    self.session
+                        .begin(rec.mode, plan.name.clone(), plan.key.clone());
                     self.traffic.active = Some(rec.traffic.clone());
                     self.error_banner = None;
                     let _ = self.log_tx.send(

@@ -3,6 +3,7 @@ package com.eroid.vpn.ui
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.VpnService
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -142,12 +143,24 @@ internal fun AdvancedSettings(s:AppSettings,save:(AppSettings)->Unit,section:Int
     }
     if(section==1) Panel{
         Text("Соединение",fontWeight=FontWeight.Bold)
+        Toggle("Экономия батареи",s.core.batterySaver){save(s.copy(core=s.core.copy(batterySaver=it)))}
+        Text("Счётчики обновляются раз в 5 с, проверка запуска приложений — раз в 3,5 с. Восстановление связи может занять больше времени.",fontSize=13.sp,color=c.secondaryText)
+        val notifications=remember { mutableStateOf(androidx.core.app.NotificationManagerCompat.from(host).areNotificationsEnabled()) }
+        val ask=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()){notifications.value=it}
+        Text(if(host.lockEnabled)"Смена сервера из уведомления недоступна при блокировке приложения." else "Кнопки «Назад» и «Вперёд» меняют сервер текущего сеанса. Разверните уведомление, если серверов несколько.",fontSize=13.sp,color=c.secondaryText)
+        if(!notifications.value && !host.lockEnabled)Action("Разрешить уведомления"){
+            if(android.os.Build.VERSION.SDK_INT>=33)ask.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            else host.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:${host.packageName}")))
+        }
         Toggle("Автопереподключение",s.core.reconnect){save(s.copy(core=s.core.copy(reconnect=it)))}
         Text("Резервный сервер",fontSize=14.sp)
         ServerChoice(nodes,s.core.fallback,"Не использовать"){save(s.copy(core=s.core.copy(fallback=it)))}
-        Text("Обе функции используют проверку через Cloudflare (при сбое — GitHub) каждые 30 с. Две ошибки подряд запускают восстановление. Изменения применятся при следующем подключении.",fontSize=13.sp,color=c.secondaryText)
+        Text("Обе функции используют проверку через Cloudflare (при сбое — GitHub) каждые ${if(s.core.batterySaver)120 else 30} с. Две ошибки подряд запускают восстановление. Изменения применятся при следующем подключении.",fontSize=13.sp,color=c.secondaryText)
         var report by remember { mutableStateOf("") }
-        Action("Диагностика подключения"){
+        val scope=rememberCoroutineScope()
+        var checking by remember{mutableStateOf(false)}
+        Text("При подключении проверяем TCP и UDP по ответу DNS 1.1.1.1 на example.com, TLS — по HTTPS через VPN.",fontSize=13.sp,color=c.secondaryText)
+        Action(if(checking)"Проверка…" else "Диагностика подключения",!checking){
             val node=nodes.getOrNull(s.selectedNodeIndex)
             val cm=host.getSystemService(ConnectivityManager::class.java)
             val profilesOk=node!=null && runCatching{ ConfigGenerator().generateJson(node,s.core,java.io.File(host.filesDir,"rules"),nodes,if(s.core.localProxy)ProxySession(2080) else null) }.isSuccess
@@ -157,6 +170,13 @@ internal fun AdvancedSettings(s:AppSettings,save:(AppSettings)->Unit,section:Int
                 if(profilesOk)"Профиль и правила проверены" else "Проверьте сервер, DNS и назначения приложений",
                 if(EroidVpnService.status.value==VpnStatus.CONNECTED)"Служба активна" else "Туннель не активен"
             ).joinToString("\n")
+            checking=true
+            scope.launch {
+                try{
+                    val data=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){ EroidVpnService.diagnostics() }
+                    report+="\n"+data
+                }finally{checking=false}
+            }
         }
         if(report.isNotEmpty()) Text(report,fontSize=14.sp)
     }
@@ -166,7 +186,7 @@ internal fun AdvancedSettings(s:AppSettings,save:(AppSettings)->Unit,section:Int
         Text("Повторная проверка при запуске и возврате из фона. VPN продолжает работать.",fontSize=13.sp,color=c.secondaryText)
     }
     if(section==0) Panel {
-        Text("Обновления · 1.7.0",fontWeight=FontWeight.Bold)
+        Text("Обновления · 1.8.0",fontWeight=FontWeight.Bold)
         Toggle("Загружать из GitHub при запуске",s.checkUpdates){save(s.copy(checkUpdates=it)); if(it)host.updateClient.check()}
         Text(host.updateClient.message,fontSize=13.sp,color=c.secondaryText)
         if(host.updateClient.ready) Action("Установить обновление"){host.updateClient.install()}
