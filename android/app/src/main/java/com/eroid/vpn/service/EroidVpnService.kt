@@ -32,7 +32,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import com.eroid.vpn.core.PreferencesManager
 import com.eroid.vpn.core.Probe
+import com.eroid.vpn.core.ProxySession
 import com.eroid.vpn.model.key
+import com.eroid.vpn.model.udpOnly
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -58,6 +60,8 @@ class EroidVpnService : VpnService(), PlatformInterface {
         const val ACTION_WATCH = "com.eroid.vpn.WATCH"
         private val _waiting = MutableStateFlow(false)
         val waiting = _waiting.asStateFlow()
+        private val _localProxy = MutableStateFlow<ProxySession?>(null)
+        val localProxy = _localProxy.asStateFlow()
         @Volatile private var locationProbe: Probe? = null
         fun ip(connected: Boolean): String? {
             if (connected) {
@@ -181,12 +185,13 @@ class EroidVpnService : VpnService(), PlatformInterface {
                 val chosen = if (settings.autoBest) {
                     log("Выбор по задержке TCP…")
                     val tester = PingTester()
-                    val candidates = nodes.filter { it.type != com.eroid.vpn.model.NodeType.WIREGUARD }
+                    val candidates = nodes.filterNot { it.udpOnly }
                     val results = candidates.chunked(12).flatMap { batch ->
                         batch.map { server -> async { tester.testPing(server.copy())?.let { it to server } } }.awaitAll().filterNotNull()
                     }
-                    results.minByOrNull { it.first }?.second ?: run {
-                        log("Нет ответа по TCP. Для WireGuard используйте ручной выбор.")
+                    results.minByOrNull { it.first }?.second ?: nodes.filter{it.udpOnly && (_results.value[it.key()] ?: -1.0)>0}
+                        .maxByOrNull{_results.value[it.key()] ?: -1.0} ?: run {
+                        log("Нет ответа по TCP. Для UDP проверьте скорость или выберите сервер вручную.")
                         stopVpn(failed=true)
                         return@launch
                     }
@@ -219,7 +224,9 @@ class EroidVpnService : VpnService(), PlatformInterface {
         val fallback = core.fallback?.let { id -> profiles.firstOrNull { it.key() == id && id != node.key() } }
         if (core.fallback != null && fallback == null) log("Резервный сервер недоступен или совпадает с основным")
         val monitor = core.reconnect || fallback != null
-        val probe = Probe()
+        val proxySession=if (core.localProxy) withContext(Dispatchers.IO) {ProxySession.create()} else null
+        _localProxy.value=proxySession
+        val probe = withContext(Dispatchers.IO) {Probe()}
         locationProbe=probe
         activeProbe=probe
         var current = node
@@ -227,7 +234,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
         while (!stopping) {
             val token = ++generation
             val started = withContext(Dispatchers.IO) {
-                val json = ConfigGenerator().generateJson(current, core, java.io.File(filesDir,"rules"), profiles)
+                val json = ConfigGenerator().generateJson(current, core, java.io.File(filesDir,"rules"), profiles,proxySession)
                 ensureActive()
                 runner.start(probe.attach(json,false),this@EroidVpnService, rates = { rates ->
                     if (!stopping && token == generation) _speed.value = rates
@@ -241,7 +248,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
                 _currentNode.value = current
                 connectedAt = android.os.SystemClock.elapsedRealtime()
                 _status.value = VpnStatus.CONNECTED
-                val label = if (current == node) "VPN включён" else "VPN · резервный сервер"
+                val label = if (core.localProxy) "Прокси на 127.0.0.1 · VPN устройства выключен" else if (current == node) "VPN включён" else "VPN · резервный сервер"
                 getSystemService(android.app.NotificationManager::class.java).notify(NOTIFICATION_ID,createNotification(label))
             } else engineStopped()
             if (!monitor) return
@@ -333,6 +340,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
         if (stopping) return
         stopping = true
         locationProbe=null
+        _localProxy.value=null
         _waiting.value=false
         activeProbe?.cancel()
         activeProbe=null
@@ -498,7 +506,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
     }
 
     override fun autoDetectInterfaceControl(fd: Int) {
-        if (_measuring.value != null) return
+        if (_measuring.value != null || _localProxy.value!=null) return
         val ok = protect(fd)
         check(ok) { "Не удалось защитить сокет ядра" }
     }

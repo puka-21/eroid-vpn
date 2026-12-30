@@ -128,7 +128,7 @@ class MainActivity : ComponentActivity() {
         watchNext=watch
         pending = node to core
         runCatching {
-            val intent = VpnService.prepare(this)
+            val intent = if(core.localProxy)null else VpnService.prepare(this)
             if (intent == null) startTunnel() else prepare.launch(intent)
         }.onFailure {
             pending = null
@@ -268,7 +268,7 @@ class MainActivity : ComponentActivity() {
                 logs.add(it)
             }
         }
-        BackHandler(page != Page.Home) { page = Page.Home }
+        BackHandler(page != Page.Home) { page = if(page==Page.Traffic) Page.Protection else Page.Home }
         EroidVpnTheme(settings.theme, settings.accent) {
             Shell(page, { if (it == Page.Servers) servers() else page = it },
                 scan = { scan = true; page = Page.Subscriptions }) {
@@ -282,7 +282,14 @@ class MainActivity : ComponentActivity() {
                 when (page) {
                     Page.Home -> Dashboard(
                         status, active, if(settings.autoBest && active!=null) active else selected, profiles, settings.selectedNodeIndex, pinging, busy,
-                        settings.core.traffic, activeTraffic,settings.core.fallback,
+                        settings.core.traffic, activeTraffic,settings.core.fallback,settings.core.localProxy,
+                        switchMode={ value ->
+                            if(value && settings.core.traffic.mode!=TrafficMode.ALL){
+                                toast("Для прокси выберите «Весь трафик»")
+                                page=Page.Traffic
+                            }else save(settings.copy(core=settings.core.copy(localProxy=value)))
+                        },
+                        copySecret={copy("Пароль локального прокси",it)},
                         navigate = { if (it == Page.Servers) servers() else page = it },
                         ping = ::ping,
                         refresh = { refresh(profiles.map { it.url }) },
@@ -345,11 +352,10 @@ class MainActivity : ComponentActivity() {
                             toast("Настройки применены. Новых подписок — ${added.size}")
                         },
                     )
-                    Page.Traffic -> TrafficPanel(settings.core.traffic, activeTraffic, nodes,settings.core,
-                        { rules -> save(settings.copy(core=settings.core.copy(rules=rules))) }) {
-                        save(settings.copy(core = settings.core.copy(traffic = it)))
+                    Page.Traffic -> TrafficPanel(settings.core.traffic, activeTraffic, nodes,{page=Page.Protection}) {
+                        save(settings.copy(core = settings.core.copy(traffic = it,localProxy=settings.core.localProxy && it.mode==TrafficMode.ALL)))
                     }
-                    Page.Protection -> Protection(settings.core) { save(settings.copy(core = it)) }
+                    Page.Protection -> Protection(settings.core,{page=Page.Traffic}) { save(settings.copy(core = it)) }
                     Page.Logs -> LogPanel(logs, { logs.clear() }, { copy("Журнал", logs.joinToString("\n")) })
                     }
                 }

@@ -6,6 +6,7 @@ mod generator;
 mod geo;
 mod parser;
 mod pinger;
+mod protocols;
 mod runner;
 mod sysproxy;
 mod theme;

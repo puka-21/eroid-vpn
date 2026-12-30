@@ -7,11 +7,31 @@ import com.google.gson.JsonObject
 import java.io.File
 
 internal const val AD_DOMAINS="doubleclick.net googleadservices.com googlesyndication.com googletagservices.com adservice.google.com google-analytics.com analytics.google.com app-measurement.com ads.yahoo.com ads.twitter.com ads.linkedin.com adfox.ru an.yandex.ru mc.yandex.ru mc.yandex.com metrika.yandex.ru ads.adfox.ru adriver.ru ad.mail.ru top.mail.ru pixel.vk.com ads.vk.com top-fwz1.mail.ru criteo.com criteo.net hotjar.com hotjar.io mouseflow.com scorecardresearch.com quantserve.com taboola.com outbrain.com adnxs.com rubiconproject.com pubmatic.com openx.net adsrvr.org smartadserver.com adform.net casalemedia.com adsymptotic.com amazon-adsystem.com unityads.unity3d.com ads.unity.com applovin.com applvn.com ads.mopub.com adcolony.com inmobi.com vungle.com chartboost.com analytics.tiktok.com app.adjust.com api.amplitude.com api.mixpanel.com api.segment.io"
+class ProxySession(val port: Int, val password: String = java.util.UUID.randomUUID().toString()) {
+    init { require(port in 1..65535 && password.length>=16) }
+    fun inbound()=JsonObject().apply {
+        addProperty("type","mixed")
+        addProperty("tag","local-proxy")
+        addProperty("listen","127.0.0.1")
+        addProperty("listen_port",port)
+        add("users",JsonArray().apply { add(JsonObject().apply {
+            addProperty("username","eroid")
+            addProperty("password",password)
+        }) })
+    }
+    companion object {
+        fun create()=java.net.ServerSocket().use { socket ->
+            socket.bind(java.net.InetSocketAddress("127.0.0.1",0))
+            ProxySession(socket.localPort)
+        }
+    }
+}
+
 class ConfigGenerator {
 
     private val gson = GsonBuilder().setPrettyPrinting().create()
 
-    fun generateJson(node: Node, core: CoreConfig, rulesDir: File? = null, available: List<Node> = emptyList()): String {
+    fun generateJson(node: Node, core: CoreConfig, rulesDir: File? = null, available: List<Node> = emptyList(), session:ProxySession?=null): String {
         val traffic = core.traffic
         require(!traffic.empty) { "Список для VPN пуст" }
         require(supportedNode(node)) { "Требуется защищённый профиль. Для VLESS включите TLS или Reality." }
@@ -85,12 +105,17 @@ class ConfigGenerator {
             addProperty("auto_route", true)
             addProperty("strict_route", true)
         }
-        inbounds.add(tun)
+        if(core.localProxy){
+            require(traffic.mode==TrafficMode.ALL)
+            inbounds.add(requireNotNull(session).inbound())
+        }else inbounds.add(tun)
         root.add("inbounds", inbounds)
 
         // 4. Outbounds
         val outbounds = JsonArray()
-        if (node.type == NodeType.WIREGUARD) {
+        if (node.type in setOf(NodeType.OPENCONNECT,NodeType.OPENVPN)) {
+            root.add("endpoints",JsonArray().apply { add(buildNodeOutbound(node,core)) })
+        } else if (node.type == NodeType.WIREGUARD) {
             val wg = requireNotNull(node.wireguard)
             val peer = mutableMapOf<String,Any>("address" to node.address, "port" to node.port,
                 "public_key" to wg.peerPublicKey, "allowed_ips" to listOf("0.0.0.0/0", "::/0"))
@@ -178,8 +203,8 @@ class ConfigGenerator {
                         val assigned = requireNotNull(byKey[id]) { "Назначенный сервер исчез" }
                         require(supportedNode(assigned))
                         val tag = "app-$index"
-                        if (assigned.type == NodeType.WIREGUARD) {
-                            val item = com.google.gson.JsonParser.parseString(generateJson(assigned, core.copy(traffic = Traffic()))).asJsonObject
+                        if (assigned.type in setOf(NodeType.WIREGUARD,NodeType.OPENCONNECT,NodeType.OPENVPN)) {
+                            val item = com.google.gson.JsonParser.parseString(generateJson(assigned, core.copy(traffic = Traffic(),rules=emptyList(),localProxy=false))).asJsonObject
                                 .getAsJsonArray("endpoints")[0].asJsonObject
                             item.addProperty("tag",tag)
                             if (!root.has("endpoints")) root.add("endpoints",JsonArray())
@@ -312,7 +337,12 @@ class ConfigGenerator {
                 }
                 obj.add("tls", tls)
             }
-            else -> error("Неподдерживаемый тип сервера")
+            else -> {
+                val data = com.google.gson.JsonParser.parseString(requireNotNull(node.extra)).asJsonObject
+                require(data["type"].asString in setOf("hysteria","hysteria2","anytls","tuic","vmess","snell","naive","http","ssh","openvpn-client","openconnect","shadowsocks"))
+                data.addProperty("tag","proxy")
+                return data
+            }
         }
         return obj
     }

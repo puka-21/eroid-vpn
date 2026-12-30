@@ -335,7 +335,7 @@ fn tile(ui: &mut Ui, c: &ThemeColors, height: f32, selected: bool, label: &str) 
 }
 
 pub fn mode_tile(ui: &mut Ui, c: &ThemeColors, label: &str, kind: Icon, active: bool) -> Response {
-    let resp = tile(ui, c, 52., active, label);
+    let resp = tile(ui, c, 41., active, label);
     let r = resp.rect;
     let p = ui.painter();
     let color = if active { c.accent } else { c.text_secondary };
@@ -348,7 +348,7 @@ pub fn mode_tile(ui: &mut Ui, c: &ThemeColors, label: &str, kind: Icon, active: 
         bold(if compact { 14. } else { 16. }),
         color,
     );
-    let size = if compact { 27. } else { 47. };
+    let size = if compact { 24. } else { 32. };
     icon(
         p,
         r.right_center() - vec2(size * 0.55 + 5., 0.),
@@ -483,6 +483,7 @@ pub fn server(
                 format!("{ms} мс"),
                 if ms <= 180 { c.success } else { c.warning },
             ),
+            None if crate::pinger::udp_only(node) => ("UDP".to_string(), c.text_secondary),
             None => ("—".to_string(), c.text_muted),
         };
         p.text(

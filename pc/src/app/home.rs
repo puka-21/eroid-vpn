@@ -94,7 +94,7 @@ impl VpnApp {
         for (i, (page, kind, label)) in [
             (ViewScreen::Main, Icon::Home, "Главная"),
             (ViewScreen::Servers, Icon::Servers, "Серверы"),
-            (ViewScreen::Traffic, Icon::Route, "Трафик"),
+            (ViewScreen::Protection, Icon::Route, "Маршруты"),
             (ViewScreen::Settings, Icon::Gear, "Настройки"),
         ]
         .into_iter()
@@ -105,11 +105,8 @@ impl VpnApp {
                 .interact(rect, ui.id().with(("nav", i)), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             let active = self.current_screen == page
-                || (i == 3
-                    && matches!(
-                        self.current_screen,
-                        ViewScreen::Protection | ViewScreen::Logs
-                    ))
+                || (i == 3 && self.current_screen == ViewScreen::Logs)
+                || (i == 2 && self.current_screen == ViewScreen::Traffic)
                 || (i == 1 && self.current_screen == ViewScreen::Subscription);
             let color = if active {
                 c.accent
@@ -118,6 +115,16 @@ impl VpnApp {
             } else {
                 c.text_muted
             };
+            if active {
+                ui.painter().rect_filled(
+                    Rect::from_center_size(
+                        rect.center() - vec2(0., 9.),
+                        vec2((w - 10.).min(60.), 29.),
+                    ),
+                    14.,
+                    c.accent.gamma_multiply(0.11),
+                );
+            }
             icon(ui.painter(), rect.center() - vec2(0., 9.), kind, 21., color);
             ui.painter().text(
                 rect.center() + vec2(0., 12.),
@@ -128,9 +135,7 @@ impl VpnApp {
             );
             if resp.clicked() {
                 self.current_screen = page;
-                if i == 2 {
-                    self.open_traffic();
-                }
+
                 if i == 1 {
                     self.subs.filter = None;
                     self.search_query.clear();
@@ -166,15 +171,16 @@ impl VpnApp {
         ui.columns(2, |cols| {
             for (col, mode, label, kind) in [
                 (0, RunMode::Tun, "VPN (TUN)", Icon::Windows),
-                (1, RunMode::Proxy, "Системный прокси", Icon::Globe),
+                (1, RunMode::Proxy, "Прокси", Icon::Globe),
             ] {
                 let active = self.settings.mode == mode;
                 if mode_tile(&mut cols[col], c, label, kind, active).clicked() && !active {
                     if mode == RunMode::Proxy
                         && self.settings.core_config.traffic.mode != TrafficMode::All
                     {
-                        self.open_traffic();
-                        return;
+                        self.error_banner=Some("Для прокси выберите «Весь трафик». Настройки приложений и сайтов сохранятся.".into());
+                    self.open_traffic();
+                    return;
                     }
                     self.settings.mode = mode;
                     self.save_settings();
@@ -190,11 +196,11 @@ impl VpnApp {
             vec2(
                 ui.available_width(),
                 if compact {
-                    236.
+                    212.
                 } else if graph {
-                    370.
+                    352.
                 } else {
-                    328.
+                    315.
                 },
             ),
             Sense::hover(),
@@ -411,6 +417,31 @@ impl VpnApp {
         if resp.clicked() {
             self.toggle_connection();
         }
+        self.mode_select(ui, c);
+        if !compact {
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .selectable_label(
+                        false,
+                        RichText::new(format!(
+                            "{}  ›",
+                            self.settings.core_config.traffic.summary()
+                        ))
+                        .color(c.accent),
+                    )
+                    .clicked()
+                {
+                    self.current_screen = ViewScreen::Protection;
+                }
+                let n = self.settings.core_config.custom_rules.len();
+                if self.settings.core_config.traffic.mode == TrafficMode::All && n > 0 {
+                    ui.small(format!("Правил · {n}"));
+                }
+                if self.settings.mode == RunMode::Proxy {
+                    ui.small(format!("127.0.0.1:{}", self.settings.port));
+                }
+            });
+        }
         self.ip_panel(ui, running);
         if compact {
             return;
@@ -439,7 +470,7 @@ impl VpnApp {
                         if ui.button("Управление подписками").clicked() {
                             self.current_screen = ViewScreen::Subscription;
                         }
-                        if ui.button("Защита и исключения").clicked() {
+                        if ui.button("Маршрутизация").clicked() {
                             self.current_screen = ViewScreen::Protection;
                         }
                         if ui.button("Журнал").clicked() {

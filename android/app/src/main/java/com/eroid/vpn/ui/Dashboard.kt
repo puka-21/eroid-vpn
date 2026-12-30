@@ -58,14 +58,16 @@ fun Shell(page: Page, navigate: (Page) -> Unit, scan: () -> Unit, content: @Comp
         Row(Modifier.widthIn(max = 700.dp).fillMaxWidth().height(58.dp)) {
             for ((dest, image, text) in listOf(Triple(Page.Home, Icons.Outlined.Home, "Главная"),
                 Triple(Page.Servers, Icons.Outlined.Dns, "Серверы"),
-                Triple(Page.Traffic, Icons.AutoMirrored.Outlined.AltRoute, "Трафик"),
+                Triple(Page.Protection, Icons.AutoMirrored.Outlined.AltRoute, "Маршруты"),
                 Triple(Page.Settings, Icons.Outlined.Settings, "Настройки"))) {
-                val active = page == dest || (dest == Page.Settings && page in listOf(Page.Protection,Page.Logs)) ||
+                val active = page == dest || (dest == Page.Settings && page==Page.Logs) || (dest==Page.Protection && page==Page.Traffic) ||
                     (dest == Page.Servers && page == Page.Subscriptions)
                 val tint = if (active) c.primary else c.textMuted
                 Column(Modifier.weight(1f).fillMaxHeight().clickable {navigate(dest)},
                     horizontalAlignment = Alignment.CenterHorizontally,verticalArrangement = Arrangement.Center) {
-                    Icon(image,null,tint = tint,modifier = Modifier.size(21.dp))
+                    Box(Modifier.width(58.dp).height(28.dp).background(if(active)c.primary.copy(.11f) else Color.Transparent,RoundedCornerShape(14.dp)),contentAlignment=Alignment.Center){
+                        Icon(image,null,tint=tint,modifier=Modifier.size(21.dp))
+                    }
                     Text(text,fontSize = 10.sp,color = tint,lineHeight = 16.sp,maxLines = 1)
                 }
             }
@@ -110,6 +112,17 @@ val Node.protocol: String get() = when (type) {
     NodeType.WIREGUARD -> "WireGuard"
     NodeType.SHADOWSOCKS -> "Shadowsocks"
     NodeType.TROJAN -> "Trojan"
+    NodeType.HYSTERIA -> "Hysteria"
+    NodeType.HYSTERIA2 -> "Hysteria 2"
+    NodeType.TUIC -> "TUIC v5"
+    NodeType.VMESS -> "VMess"
+    NodeType.ANYTLS -> "AnyTLS"
+    NodeType.SNELL -> "Snell"
+    NodeType.NAIVE -> "NaiveProxy"
+    NodeType.HTTPS_PROXY -> "HTTPS Proxy"
+    NodeType.SSH -> "SSH"
+    NodeType.OPENCONNECT -> "OpenConnect"
+    NodeType.OPENVPN -> "OpenVPN"
     NodeType.UNKNOWN -> "—"
 }
 
@@ -140,8 +153,9 @@ private fun Connection(status: VpnStatus, selected: Node?, active: Node?, traffi
         connected -> c.primary
         else -> c.secondaryText }
     val waiting by EroidVpnService.waiting.collectAsState()
+    val proxy by EroidVpnService.localProxy.collectAsState()
     val label = when(status) {
-        VpnStatus.CONNECTED -> "ПОДКЛЮЧЕНО"
+        VpnStatus.CONNECTED -> if(proxy!=null)"ПРОКСИ ВКЛЮЧЁН" else "ПОДКЛЮЧЕНО"
         VpnStatus.CONNECTING -> if(waiting)"ОЖИДАНИЕ · VPN ВЫКЛЮЧЕН" else "ПОДКЛЮЧЕНИЕ"
         VpnStatus.DISCONNECTING -> "ОТКЛЮЧЕНИЕ"
         VpnStatus.DISCONNECTED -> "ОТКЛЮЧЕНО"
@@ -196,8 +210,9 @@ private fun Connection(status: VpnStatus, selected: Node?, active: Node?, traffi
         Text(when {
             blocked -> "Ядро остановлено. Отключите VPN, чтобы снять блокировку."
             connected && active != null && active.key() == backupId -> "Резерв · ${active.name.take(28)}"
-            connected && (activeTraffic != traffic || active?.rawUri != selected?.rawUri) -> "Настройки изменились. Переподключитесь"
-            connected -> "Туннель активен"
+            connected && (activeTraffic != traffic || active?.key() != selected?.key()) -> "Настройки изменились. Переподключитесь"
+            connected && proxy!=null -> "Только для настроенных приложений"
+                        connected -> active?.name?.take(36) ?: "Туннель активен"
             pending -> "Подождите…"
             status == VpnStatus.ERROR -> "Проверьте профиль и журнал"
             selected == null -> "Добавьте подписку для подключения"
@@ -252,13 +267,50 @@ private fun ServerEntry(node: Node, chosen: Boolean, select: () -> Unit) {
 
 @Composable
 fun Dashboard(status: VpnStatus, active: Node?, selected: Node?, profiles: List<SubscriptionProfile>, index: Int,
-    pinging: Boolean, busy: Boolean, traffic: Traffic, activeTraffic: Traffic?, backupId: String?, navigate: (Page) -> Unit,
+    pinging: Boolean, busy: Boolean, traffic: Traffic, activeTraffic: Traffic?, backupId: String?, localProxy:Boolean, switchMode:(Boolean)->Unit,copySecret:(String)->Unit,navigate: (Page) -> Unit,
     ping: () -> Unit, refresh: () -> Unit, select: (Int) -> Unit, toggle: () -> Unit) {
     val c = LocalThemeColors.current
     val collapsed = remember { mutableStateMapOf<Int,Boolean>() }
     var menu by remember { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize(),contentPadding = PaddingValues(bottom = 16.dp)) {
         item { Connection(status,selected,active,traffic,activeTraffic,backupId,toggle) }
+        item {
+            val session by EroidVpnService.localProxy.collectAsState()
+            val idle=status==VpnStatus.DISCONNECTED||status==VpnStatus.ERROR
+            Column(Modifier.fillMaxWidth().padding(top=10.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    listOf("VPN (TUN)","Прокси").forEachIndexed { index, label ->
+                        val chosen=localProxy==(index==1)
+                        val tint=if(chosen)c.primary else c.secondaryText
+                        Surface(onClick={ if(!chosen && idle && !busy)switchMode(index==1) },enabled=idle && !busy,
+                            modifier=Modifier.weight(1f),shape=RoundedCornerShape(12.dp),
+                            border=BorderStroke(1.dp,if(chosen)c.primary.copy(.55f) else c.border),
+                            color=if(chosen)c.primary.copy(.09f) else c.surface){
+                            Row(Modifier.fillMaxWidth().height(45.dp),verticalAlignment=Alignment.CenterVertically,
+                                horizontalArrangement=Arrangement.spacedBy(8.dp,Alignment.CenterHorizontally)){
+                                Icon(if(index==0)Icons.Outlined.Shield else Icons.Outlined.Language,null,Modifier.size(18.dp),tint=tint)
+                                Text(label,fontWeight=FontWeight.Bold,color=tint,fontSize=14.sp)
+                            }
+                        }
+                    }
+                }
+                if(localProxy){
+                    val current=session
+                    Text("HTTP и SOCKS5 только на этом устройстве. Укажите прокси в нужном приложении. Общий VPN выключен.",fontSize=13.sp,lineHeight=18.sp,color=c.secondaryText)
+                    if(current!=null && status==VpnStatus.CONNECTED){
+                        Text("127.0.0.1:${current.port}   ·   eroid",fontWeight=FontWeight.Bold)
+                        Action("Скопировать пароль сеанса"){copySecret(current.password)}
+                    }
+                }
+                Row(Modifier.fillMaxWidth().clickable {navigate(Page.Protection)}.padding(vertical=4.dp),
+                    verticalAlignment=Alignment.CenterVertically){
+                    Icon(Icons.AutoMirrored.Outlined.AltRoute,null,Modifier.size(18.dp),tint=c.primary)
+                    Text(traffic.summary,Modifier.weight(1f).padding(start=8.dp),fontSize=14.sp,color=c.primary)
+                    Text("Маршруты",fontSize=13.sp,color=c.secondaryText)
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null,Modifier.size(18.dp),tint=c.secondaryText)
+                }
+            }
+        }
         item { LocationRow(status,active) }
         item {
             Row(Modifier.padding(top = 7.dp),verticalAlignment = Alignment.CenterVertically) {
@@ -272,7 +324,7 @@ fun Dashboard(status: VpnStatus, active: Node?, selected: Node?, profiles: List<
                     DropdownMenu(menu,{menu=false}) {
                         DropdownMenuItem({Text("Измерить задержку")},{menu=false;ping()}, enabled = selected != null && !busy)
                         DropdownMenuItem({Text("Управление подписками")},{menu=false;navigate(Page.Subscriptions)})
-                        DropdownMenuItem({Text("Защита и исключения")},{menu=false;navigate(Page.Protection)})
+                        DropdownMenuItem({Text("Маршрутизация")},{menu=false;navigate(Page.Protection)})
                         DropdownMenuItem({Text("Журнал")},{menu=false;navigate(Page.Logs)})
                     }
                 }

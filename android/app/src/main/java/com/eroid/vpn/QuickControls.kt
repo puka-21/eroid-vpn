@@ -25,7 +25,7 @@ import com.eroid.vpn.service.EroidVpnService
 import kotlinx.coroutines.*
 
 private fun VpnStatus.label() = when (this) {
-    VpnStatus.CONNECTED -> "Подключено"
+    VpnStatus.CONNECTED -> if(EroidVpnService.localProxy.value!=null)"Прокси" else "Подключено"
     VpnStatus.DISCONNECTED -> "Подключить"
     VpnStatus.CONNECTING -> "Подключение…"
     VpnStatus.DISCONNECTING -> "Отключение…"
@@ -75,7 +75,7 @@ class QuickToggleActivity : ComponentActivity() {
             ?: return openApp("Сначала выберите сервер в EROID VPN")
         if (settings.core.traffic.empty) return openApp("Заполните список приложений или сайтов для VPN")
         runCatching {
-            val consent = VpnService.prepare(this)
+            val consent = if(settings.core.localProxy)null else VpnService.prepare(this)
             if (consent != null) permission.launch(consent) else {
                 val start = Intent(this, EroidVpnService::class.java)
                     .setAction(EroidVpnService.ACTION_START)

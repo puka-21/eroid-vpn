@@ -39,6 +39,13 @@ struct WindowsOptions {
 }
 
 fn valid_link(s: &str) -> bool {
+    if s.len() <= 16384
+        && !s.chars().any(char::is_control)
+        && s.split_once("://")
+            .is_some_and(|(key, _)| crate::protocols::kind(key).is_some())
+    {
+        return crate::protocols::link(s).is_some();
+    }
     s.len() <= 16384
         && !s.chars().any(char::is_control)
         && !s
@@ -51,7 +58,10 @@ fn valid_link(s: &str) -> bool {
         && url::Url::parse(s).is_ok_and(|u| {
             u.has_host()
                 && (u.scheme() != "https" || (u.username().is_empty() && u.password().is_none()))
-                && matches!(u.scheme(), "https" | "vless" | "trojan" | "wireguard")
+                && matches!(
+                    u.scheme(),
+                    "https" | "vless" | "trojan" | "wireguard" | "wg" | "awg"
+                )
         })
 }
 

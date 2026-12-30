@@ -1,6 +1,6 @@
 package com.eroid.vpn.core
 
-import android.util.Base64
+import okio.ByteString.Companion.decodeBase64
 import com.eroid.vpn.model.*
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
@@ -24,7 +24,7 @@ class SubscriptionFetcher() {
 
     internal fun request(url: String, hwid: String?): Request {
         require(subscriptionLink(url) && url.startsWith("https://"))
-        val builder = Request.Builder().url(url).header("User-Agent", "EROID-VPN/1.6")
+        val builder = Request.Builder().url(url).header("User-Agent", "EROID-VPN/1.7")
         if (!hwid.isNullOrEmpty()) {
             require(validHwid(hwid))
             builder.header("X-HWID", hwid)
@@ -35,7 +35,7 @@ class SubscriptionFetcher() {
     suspend fun fetch(url: String, customHwid: String? = null): FetchResult = withContext(Dispatchers.IO) {
         if (url.isBlank()) return@withContext FetchResult.Error("Добавьте ссылку на подписку.")
         try {
-            if (url.startsWith("vless://") || url.startsWith("trojan://") || url.startsWith("wireguard://")) {
+            if (!url.startsWith("https://")) {
                 val nodes = parseNodes(url)
                 return@withContext if (nodes.isEmpty()) FetchResult.Error("Некорректная ссылка на сервер.")
                 else FetchResult.Success(nodes, "", false, false)
@@ -103,15 +103,18 @@ class SubscriptionFetcher() {
     private fun tryDecodeBase64(input: String): String {
         val cleaned = input.trim().replace("\r", "").replace("\n", "")
         return try {
-            val bytes = Base64.decode(cleaned, if ('-' in cleaned || '_' in cleaned) Base64.URL_SAFE else Base64.DEFAULT)
-            String(bytes, StandardCharsets.UTF_8)
+            cleaned.decodeBase64()?.utf8() ?: input
         } catch (_: Exception) {
             input
         }
     }
 
     fun parseNodes(text: String): List<Node> {
-        val trimmedText = text.trim()
+        val cleaned=text.trim().removePrefix("\uFEFF")
+        val trimmedText=if(cleaned.none{it==':'} && !cleaned.startsWith("{") && !cleaned.startsWith("["))tryDecodeBase64(cleaned).trim() else cleaned
+        if (trimmedText.contains("proxies:") && !trimmedText.startsWith("{") && !trimmedText.startsWith("[")) {
+            Protocols.yaml(trimmedText)?.let { return parseRemnawaveJson(it.toString()) }
+        }
         if (trimmedText.startsWith("[") || trimmedText.startsWith("{")) {
             val jsonNodes = parseRemnawaveJson(trimmedText)
             if (jsonNodes.isNotEmpty()) {
@@ -120,7 +123,7 @@ class SubscriptionFetcher() {
         }
 
         val result = mutableListOf<Node>()
-        val lines = text.lineSequence().take(4096)
+        val lines = trimmedText.lineSequence().take(4096)
 
         for (line in lines) {
             val trimmed = line.trim()
@@ -130,7 +133,8 @@ class SubscriptionFetcher() {
                 when {
                     trimmed.startsWith("vless://") -> parseVless(trimmed)?.let { result.add(it) }
                     trimmed.startsWith("trojan://") -> parseTrojan(trimmed)?.let { result.add(it) }
-                    trimmed.startsWith("wireguard://") -> parseWireguard(trimmed)?.let { result.add(it) }
+                    trimmed.substringBefore("://") in setOf("wireguard","wg","awg") -> parseWireguard(trimmed)?.let { result.add(it) }
+                    else -> Protocols.link(trimmed)?.let { result.add(it) }
                 }
             } catch (_: Exception) {
                 // skip malformed entries
@@ -148,16 +152,40 @@ class SubscriptionFetcher() {
         for (element in if (root.isJsonArray) root.asJsonArray else listOf(root)) {
             if (!element.isJsonObject) continue
             val item = element.asJsonObject
-            val outbounds = item["outbounds"]?.takeIf { it.isJsonArray }?.asJsonArray ?: continue
+            val outbounds = listOf("outbounds","endpoints","proxies").flatMap { key ->
+                item[key]?.takeIf{it.isJsonArray}?.asJsonArray?.toList().orEmpty()
+            }.ifEmpty{listOf(element)}
             for (entry in outbounds) {
                 if (!entry.isJsonObject) continue
                 try {
                     val ob = entry.asJsonObject
                     val proto = ob.str("protocol", "type")?.lowercase() ?: continue
-                    if (proto !in listOf("vless", "trojan")) continue
+                    if (proto !in listOf("vless","trojan") || item.has("proxies")) {
+                        if(proto=="vmess" && ob.has("settings")) {
+                            for (endpoint in ob.getAsJsonObject("settings").getAsJsonArray("vnext")) {
+                                val server=endpoint.asJsonObject
+                                for (v in server.getAsJsonArray("users")) {
+                                    val user=v.asJsonObject
+                                    val merged=com.google.gson.JsonObject().apply {
+                                        addProperty("type","vmess")
+                                        addProperty("server",server.str("address"))
+                                        addProperty("port",server.str("port"))
+                                        addProperty("id",user.str("id"))
+                                        addProperty("scy",user.str("security"))
+                                        addProperty("aid",user.str("alterId"))
+                                        add("streamSettings",ob["streamSettings"])
+                                    }
+                                    Protocols.profile(merged,ob.str("tag") ?: item.str("remarks"))?.let(list::add)
+                                    if(list.size>=512)return list
+                                }
+                            }
+                        } else Protocols.profile(ob,item.str("remarks","name"))?.let(list::add)
+                        if(list.size>=512)return list
+                        continue
+                    }
                     val title = item.str("remarks", "name")
                     val tag = ob.str("remarks","tag")?.takeUnless { it.lowercase() in listOf("proxy","outbound") }
-                    val name = if (outbounds.size() > 1) tag ?: title else title ?: tag
+                    val name = if (outbounds.size > 1) tag ?: title else title ?: tag
                     val stream = ob.getAsJsonObject("streamSettings")
                     val tls = stream?.getAsJsonObject("tlsSettings") ?: ob.getAsJsonObject("tls")
                     val reality = stream?.getAsJsonObject("realitySettings") ?: tls?.getAsJsonObject("reality")

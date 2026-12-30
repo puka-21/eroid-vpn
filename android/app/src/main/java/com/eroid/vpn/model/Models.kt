@@ -7,7 +7,7 @@ enum class NodeType {
     VLESS,
     WIREGUARD,
     TROJAN,
-    SHADOWSOCKS,
+    SHADOWSOCKS, HYSTERIA, HYSTERIA2, TUIC, VMESS, ANYTLS, SNELL, NAIVE, HTTPS_PROXY, SSH, OPENCONNECT, OPENVPN,
     UNKNOWN
 }
 
@@ -50,8 +50,16 @@ data class Node(
     var pingMs: Long? = null,
     val vless: VlessConfig? = null,
     val wireguard: WireguardConfig? = null,
-    val trojan: TrojanConfig? = null
+    val trojan: TrojanConfig? = null,
+    val extra: String? = null
 ) : Serializable
+
+val Node.udpOnly: Boolean get() = when (type) {
+    NodeType.HYSTERIA,NodeType.HYSTERIA2,NodeType.TUIC,NodeType.WIREGUARD -> true
+    NodeType.NAIVE -> extra?.contains("\"quic\":true")==true
+    NodeType.OPENVPN -> extra?.contains("\"network\":\"udp\"")==true
+    else -> false
+}
 
 enum class AppTheme(val displayName: String) {
     NORDIC("EROID Lime"),
@@ -90,6 +98,7 @@ data class CoreConfig(
     var stack: String = "gvisor",
     var utlsFingerprint: String = "chrome",
     var mtu: Int = 1420,
+    val localProxy:Boolean = false,
     val rules: List<com.eroid.vpn.core.GeoRule> = emptyList(),
     var reconnect: Boolean = false,
     var fallback: String? = null,
@@ -135,7 +144,8 @@ data class AppSettings(
         val index = profiles.indexOfFirst { it.url == source?.url }
         val selected = if (index < 0 || previous == null || profiles[index].servers.isEmpty()) 0 else {
             val servers = profiles[index].servers
-            val exact = servers.indexOfFirst { previous.rawUri.isNotBlank() && it.rawUri == previous.rawUri }
+            val identity = previous.key()
+        val exact = servers.indexOfFirst { it.key() == identity }
             val pos = if (exact >= 0) exact else servers.indexOfFirst {
                 it.name == previous.name && it.address == previous.address && it.port == previous.port && it.type == previous.type
             }

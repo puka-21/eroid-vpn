@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$Directory,
-    [ValidateSet('EROID-VPN-1.6.0.exe','EROID-VPN-1.6.0-arm.apk','EROID-VPN-1.6.0.apk','SHA256SUMS.txt')]
+    [ValidateSet('EROID-VPN-1.7.0.exe','EROID-VPN-1.7.0-arm.apk','EROID-VPN-1.7.0.apk','SHA256SUMS.txt')]
     [string]$Artifact
 )
 
@@ -34,10 +34,10 @@ if (Test-Path -LiteralPath $mobileSignature) {
     } finally { $rsa.Dispose() }
 } elseif (-not $Artifact) { throw 'Missing BUILD-INFO.sig' }
 $info = [Text.Encoding]::UTF8.GetString($content) | ConvertFrom-Json
-if ($info.version -ne '1.6.0' -or $info.commit -notmatch '^[a-f0-9]{40}$') {
+if ($info.version -ne '1.7.0' -or $info.commit -notmatch '^[a-f0-9]{40}$') {
     throw 'Invalid release metadata'
 }
-$names = @('EROID-VPN-1.6.0.exe','EROID-VPN-1.6.0-arm.apk','EROID-VPN-1.6.0.apk','SHA256SUMS.txt')
+$names = @('EROID-VPN-1.7.0.exe','EROID-VPN-1.7.0-arm.apk','EROID-VPN-1.7.0.apk','SHA256SUMS.txt')
 if ($Artifact) { $names = @($Artifact) }
 foreach ($name in $names) {
     $file = Join-Path $directoryPath $name

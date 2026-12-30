@@ -126,11 +126,11 @@ internal fun SpeedControls(current:Int,count:Int,busy:Boolean){
         dismissButton={TextButton({confirm=false}){Text("Закрыть")}})
 }
 @Composable
-internal fun AdvancedSettings(s:AppSettings,save:(AppSettings)->Unit){
+internal fun AdvancedSettings(s:AppSettings,save:(AppSettings)->Unit,section:Int){
     val c=LocalThemeColors.current
     val host=LocalContext.current as MainActivity
     val nodes=remember(s.subscriptions){s.subscriptions.flatMap{ it.servers }}
-    Panel {
+    if(section==0) Panel {
         Text("Цвет акцента",fontWeight=FontWeight.Bold)
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
             for(value in listOf(0xFFB2FF66L,0xFF45DFFCL,0xFFFFAC63L,0xFFC799FFL,0xFFFF7299L,0xFFFFFFFFL)){
@@ -140,34 +140,33 @@ internal fun AdvancedSettings(s:AppSettings,save:(AppSettings)->Unit){
         }
         TextButton({save(s.copy(accent=0L))}) {Text("Использовать цвет темы")}
     }
-    Panel{
+    if(section==1) Panel{
         Text("Соединение",fontWeight=FontWeight.Bold)
         Toggle("Автопереподключение",s.core.reconnect){save(s.copy(core=s.core.copy(reconnect=it)))}
         Text("Резервный сервер",fontSize=14.sp)
         ServerChoice(nodes,s.core.fallback,"Не использовать"){save(s.copy(core=s.core.copy(fallback=it)))}
         Text("Обе функции используют проверку через Cloudflare (при сбое — GitHub) каждые 30 с. Две ошибки подряд запускают восстановление. Изменения применятся при следующем подключении.",fontSize=13.sp,color=c.secondaryText)
-        Toggle("Блокировать рекламу и трекеры через DNS",s.core.enableAdBlock){save(s.copy(core=s.core.copy(enableAdBlock=it)))}
         var report by remember { mutableStateOf("") }
         Action("Диагностика подключения"){
             val node=nodes.getOrNull(s.selectedNodeIndex)
             val cm=host.getSystemService(ConnectivityManager::class.java)
-            val profilesOk=node!=null && runCatching{ ConfigGenerator().generateJson(node,s.core,java.io.File(host.filesDir,"rules"),nodes) }.isSuccess
+            val profilesOk=node!=null && runCatching{ ConfigGenerator().generateJson(node,s.core,java.io.File(host.filesDir,"rules"),nodes,if(s.core.localProxy)ProxySession(2080) else null) }.isSuccess
             report=listOf(
                 if(cm.activeNetwork==null)"Нет активной сети" else "Сеть доступна",
-                if(runCatching { VpnService.prepare(host)==null }.getOrDefault(false)) "VPN разрешён" else "Подтвердите системный запрос VPN",
+                if(s.core.localProxy)"Прокси на этом устройстве" else if(runCatching { VpnService.prepare(host)==null }.getOrDefault(false)) "VPN разрешён" else "Подтвердите системный запрос VPN",
                 if(profilesOk)"Профиль и правила проверены" else "Проверьте сервер, DNS и назначения приложений",
                 if(EroidVpnService.status.value==VpnStatus.CONNECTED)"Служба активна" else "Туннель не активен"
             ).joinToString("\n")
         }
         if(report.isNotEmpty()) Text(report,fontSize=14.sp)
     }
-    Panel {
+    if(section==2) Panel {
         Text("Доступ к приложению",fontWeight=FontWeight.Bold)
         Toggle("Системный PIN или биометрия",host.lockEnabled){host.changeLock(it)}
         Text("Повторная проверка при запуске и возврате из фона. VPN продолжает работать.",fontSize=13.sp,color=c.secondaryText)
     }
-    Panel {
-        Text("Обновления · 1.6.0",fontWeight=FontWeight.Bold)
+    if(section==0) Panel {
+        Text("Обновления · 1.7.0",fontWeight=FontWeight.Bold)
         Toggle("Загружать из GitHub при запуске",s.checkUpdates){save(s.copy(checkUpdates=it)); if(it)host.updateClient.check()}
         Text(host.updateClient.message,fontSize=13.sp,color=c.secondaryText)
         if(host.updateClient.ready) Action("Установить обновление"){host.updateClient.install()}

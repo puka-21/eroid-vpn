@@ -13,9 +13,11 @@ fun validHwid(value: String): Boolean = value.length <= 128 && value.all {
 
 fun subscriptionLink(value: String): Boolean = runCatching {
     val target = if (value.startsWith("https:")) value else value.substringBefore('#')
+    if(value.length>16384 || value.any(Char::isISOControl) || target.any(Char::isWhitespace))return false
+    if(target.substringBefore("://") in Protocols.schemes)return "://" in target && target.substringAfter("://").isNotBlank()
     val uri = URI(target)
     value.length <= 16384 && !value.any(Char::isISOControl) && !target.any(Char::isWhitespace) &&
-        uri.scheme in listOf("https", "vless", "trojan", "wireguard") && !uri.host.isNullOrBlank() &&
+        uri.scheme in listOf("https", "vless", "trojan", "wireguard","wg","awg") && !uri.host.isNullOrBlank() &&
         (uri.scheme != "https" || uri.rawUserInfo == null)
 }.getOrDefault(false)
 
@@ -42,7 +44,7 @@ data class SettingsTransfer(
             assigned = if(local) emptyMap() else old.traffic.assigned
         )
         val core = old.copy(
-            traffic = traffic, enableAdBlock = adBlock,
+            traffic = traffic, localProxy=old.localProxy && traffic.mode==TrafficMode.ALL, enableAdBlock = adBlock,
             customBypassDomains = bypass, dnsRemote = dns, utlsFingerprint = fingerprint,
             mtu = options?.mtu ?: old.mtu, stack = options?.stack ?: old.stack,
             blockQuic = options?.blockQuic ?: old.blockQuic, dnsDirect = options?.dnsDirect ?: old.dnsDirect

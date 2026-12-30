@@ -4,6 +4,7 @@ pub mod generator;
 pub mod geo;
 pub mod parser;
 pub mod pinger;
+pub mod protocols;
 pub mod runner;
 pub mod sysproxy;
 pub mod theme;

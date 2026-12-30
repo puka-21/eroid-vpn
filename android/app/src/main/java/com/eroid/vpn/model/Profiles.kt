@@ -8,7 +8,7 @@ import java.util.Locale
 
 // Bind to the actual profile, never a volatile list position. Latency is not part of identity.
 fun Node.key(): String {
-    val value = listOf(name, address, port, type, rawUri, vless, wireguard, trojan).joinToString("\u0000")
+    val value = listOf(name, address, port, type, rawUri, vless, wireguard, trojan).joinToString("\u0000") + extra.orEmpty()
     return MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") {
         (it.toInt() and 255).toString(16).padStart(2, '0')
     }

@@ -181,14 +181,13 @@ impl VpnApp {
             && self.recovery.is_none()
             && !self.bench.busy();
         let mut save = false;
-        panel(c,16.).show(ui,|ui|{
+        if self.features.section == 1 {
+            panel(c,16.).show(ui,|ui|{
             ui.set_width(ui.available_width());ui.label(title("Соединение",16.));
             save|=ui.checkbox(&mut self.settings.options.reconnect,"Автопереподключение").changed();
             ui.label("Резервный сервер");
             save|=pick(ui,"backup",&self.settings.nodes,&mut self.settings.options.fallback,"Не использовать");
             ui.label("При включении любой опции проверяем туннель через Cloudflare (при сбое — GitHub) каждые 30 с. После двух ошибок — переподключение. Изменения действуют со следующего сеанса.");
-            save|=ui.checkbox(&mut self.settings.core_config.enable_adblock,"Блокировать рекламу и трекеры через DNS").changed();
-            ui.label("Встроенный список доменов. Применяется к DNS-запросам, проходящим через ядро.");
             if ui.button("Диагностика подключения").clicked(){
                 let test=match self.current_generated_config(){
                     None=>"Проверьте выбранный сервер, DNS и назначения программ".to_owned(),
@@ -200,121 +199,129 @@ impl VpnApp {
             }
             if !self.advanced.diagnostic.is_empty(){ui.label(&self.advanced.diagnostic);}
         });
-        panel(c, 16.).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(title("Оформление", 16.));
-            ui.label("Цвет акцента");
-            ui.horizontal_wrapped(|ui| {
-                for value in [
-                    0u32, 0xb2ff66, 0x45dffc, 0xffac63, 0xc799ff, 0xff7299, 0xffffff,
-                ] {
-                    let [_, r, g, b] = value.to_be_bytes();
-                    if value == 0 {
-                        save |= ui
-                            .selectable_value(&mut self.settings.options.accent, 0, "По теме")
-                            .changed();
-                        continue;
+        } else if self.features.section == 0 {
+            panel(c, 16.).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(title("Оформление", 16.));
+                ui.label("Цвет акцента");
+                ui.horizontal_wrapped(|ui| {
+                    for value in [
+                        0u32, 0xb2ff66, 0x45dffc, 0xffac63, 0xc799ff, 0xff7299, 0xffffff,
+                    ] {
+                        let [_, r, g, b] = value.to_be_bytes();
+                        if value == 0 {
+                            save |= ui
+                                .selectable_value(&mut self.settings.options.accent, 0, "По теме")
+                                .changed();
+                            continue;
+                        }
+                        let color = Color32::from_rgb(r, g, b);
+                        if ui
+                            .add_sized(
+                                [25., 26.],
+                                egui::Button::new(if self.settings.options.accent == value {
+                                    "•"
+                                } else {
+                                    ""
+                                })
+                                .fill(color),
+                            )
+                            .clicked()
+                        {
+                            self.settings.options.accent = value;
+                            save = true;
+                        }
                     }
-                    let color = Color32::from_rgb(r, g, b);
-                    if ui
-                        .add_sized(
-                            [25., 26.],
-                            egui::Button::new(if self.settings.options.accent == value {
-                                "•"
-                            } else {
-                                ""
-                            })
-                            .fill(color),
-                        )
-                        .clicked()
-                    {
-                        self.settings.options.accent = value;
-                        save = true;
-                    }
+                });
+                if ui
+                    .checkbox(&mut self.settings.options.compact, "Компактное окно")
+                    .changed()
+                {
+                    save = true;
+                    self.current_screen = ViewScreen::Main;
+                    let compact = self.settings.options.compact;
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::InnerSize(if compact {
+                            Vec2::new(334., 380.)
+                        } else {
+                            Vec2::new(400., 784.)
+                        }));
                 }
             });
-            if ui
-                .checkbox(&mut self.settings.options.compact, "Компактное окно")
-                .changed()
-            {
-                save = true;
-                self.current_screen = ViewScreen::Main;
-                let compact = self.settings.options.compact;
-                ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::InnerSize(if compact {
-                        Vec2::new(334., 380.)
-                    } else {
-                        Vec2::new(400., 784.)
-                    }));
-            }
-        });
-        panel(c, 16.).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(title("Доступ к приложению", 16.));
-            let enabled = self.settings.options.lock.is_some();
-            if enabled {
-                if ui.button("Заблокировать сейчас").clicked() {
-                    self.lock();
-                }
-                ui.label("При запуске и сворачивании потребуется PIN.");
-            }
-            field(
-                ui,
-                &mut self.advanced.pin,
+        } else {
+            panel(c, 16.).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(title("Доступ к приложению", 16.));
+                let enabled = self.settings.options.lock.is_some();
                 if enabled {
-                    "Текущий PIN"
-                } else {
-                    "Новый PIN · 6 цифр"
-                },
-            );
-            if !enabled {
-                field(ui, &mut self.advanced.confirm, "Повторите PIN");
-            }
-            if ui
-                .button(if enabled {
-                    "Убрать PIN"
-                } else {
-                    "Установить PIN"
-                })
-                .clicked()
-            {
-                let valid = if let Some(lock) = &mut self.settings.options.lock {
-                    let ok = lock.check(&self.advanced.pin);
-                    save = true;
-                    if ok {
-                        self.settings.options.lock = None;
+                    if ui.button("Заблокировать сейчас").clicked() {
+                        self.lock();
                     }
-                    ok
-                } else if self.advanced.pin == self.advanced.confirm {
-                    self.settings.options.lock = Pin::new(&self.advanced.pin);
-                    self.settings.options.lock.is_some()
-                } else {
-                    false
-                };
-                save |= valid;
-                self.advanced.pin.clear();
-                self.advanced.confirm.clear();
-                self.advanced.message = if valid {
-                    "Настройки доступа изменены"
-                } else {
-                    "Проверьте PIN или подождите 30 с после 5 ошибок"
+                    ui.label("При запуске и сворачивании потребуется PIN.");
                 }
-                .into();
-            }
-            ui.label(&self.advanced.message);
-        });
-        panel(c, 16.).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(title("Обновления · 1.6.0", 16.));
-            save |= ui
-                .checkbox(
-                    &mut self.settings.options.updates,
-                    "Автозагрузка с GitHub при запуске",
-                )
-                .changed();
-            ui.label("Проверяем подпись и SHA-256. Установка после подтверждения.");
-            self.advanced.updates.ui(ui, idle);
-        });
+                field(
+                    ui,
+                    &mut self.advanced.pin,
+                    if enabled {
+                        "Текущий PIN"
+                    } else {
+                        "Новый PIN · 6 цифр"
+                    },
+                );
+                if !enabled {
+                    field(ui, &mut self.advanced.confirm, "Повторите PIN");
+                }
+                if ui
+                    .button(if enabled {
+                        "Убрать PIN"
+                    } else {
+                        "Установить PIN"
+                    })
+                    .clicked()
+                {
+                    let valid = if let Some(lock) = &mut self.settings.options.lock {
+                        let ok = lock.check(&self.advanced.pin);
+                        save = true;
+                        if ok {
+                            self.settings.options.lock = None;
+                        }
+                        ok
+                    } else if self.advanced.pin == self.advanced.confirm {
+                        self.settings.options.lock = Pin::new(&self.advanced.pin);
+                        self.settings.options.lock.is_some()
+                    } else {
+                        false
+                    };
+                    save |= valid;
+                    self.advanced.pin.clear();
+                    self.advanced.confirm.clear();
+                    self.advanced.message = if valid {
+                        "Настройки доступа изменены"
+                    } else {
+                        "Проверьте PIN или подождите 30 с после 5 ошибок"
+                    }
+                    .into();
+                }
+                ui.label(&self.advanced.message);
+            });
+        }
+        if self.features.section == 0 {
+            panel(c, 16.).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(title(
+                    concat!("Обновления · ", env!("CARGO_PKG_VERSION")),
+                    16.,
+                ));
+                save |= ui
+                    .checkbox(
+                        &mut self.settings.options.updates,
+                        "Автозагрузка с GitHub при запуске",
+                    )
+                    .changed();
+                ui.label("Проверяем подпись и SHA-256. Установка после подтверждения.");
+                self.advanced.updates.ui(ui, idle);
+            });
+        }
         if save {
             self.save_settings();
         }

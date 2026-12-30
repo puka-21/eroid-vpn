@@ -46,6 +46,29 @@ pub fn supported_node(node: &Node) -> bool {
                     )
                 )
         }
+        Some("hysteria") => tls,
+        Some("anytls" | "hysteria2") => tls && present(&cfg["password"]),
+        Some("tuic") => tls && present(&cfg["uuid"]) && present(&cfg["password"]),
+        Some("vmess") => {
+            present(&cfg["uuid"])
+                && matches!(
+                    cfg["security"].as_str(),
+                    Some("auto" | "aes-128-gcm" | "chacha20-poly1305")
+                )
+        }
+        Some("naive" | "http") => tls && present(&cfg["username"]) && present(&cfg["password"]),
+        Some("snell") => present(&cfg["psk"]) && matches!(cfg["version"].as_u64(), Some(4 | 6)),
+        Some("ssh") => {
+            present(&cfg["host_key"][0]) && present(&cfg["user"]) && present(&cfg["password"])
+        }
+        Some("openvpn-client") => {
+            present(&cfg["tls"]["peer_fingerprint"][0])
+                && present(&cfg["username"])
+                && present(&cfg["password"])
+        }
+        Some("openconnect") => {
+            cfg["system"] == false && present(&cfg["username"]) && present(&cfg["password"])
+        }
         Some("wireguard") => {
             present(&cfg["private_key"]) && present(&cfg["peers"][0]["public_key"])
         }

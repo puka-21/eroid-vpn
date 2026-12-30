@@ -78,13 +78,13 @@ fun Subscriptions(profiles: List<SubscriptionProfile>, errors: Map<String,String
         item {
             Panel {
                 Text("Добавить подписки", fontWeight = FontWeight.Bold)
-                Text("Вставьте ссылки на подписки или серверы, каждую с новой строки.",color = c.secondaryText,fontSize = 14.sp)
+                Text("HTTPS-подписки и ссылки по одной на строку. Hysteria 2, VLESS, VMess, TUIC, Shadowsocks и другие протоколы.",color = c.secondaryText,fontSize = 14.sp)
                 QrActions(scan, scanned) { link ->
                     input = (input.lines() + link).map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")
                 }
                 OutlinedTextField(input, {input = it}, Modifier.fillMaxWidth(), minLines = 3, maxLines = 6,
                     placeholder = { Text("https://…\nhttps://…") }, isError = invalid, shape = RoundedCornerShape(10.dp))
-                if (invalid) Text("Проверьте ссылки. До 256 ссылок HTTPS, VLESS с TLS/Reality, Trojan или WireGuard.",color = c.pingBad,fontSize = 13.sp)
+                if (invalid) Text("Проверьте ссылки. До 256 ссылок HTTPS или поддерживаемых профилей.",color = c.pingBad,fontSize = 13.sp)
                 Action("Добавить", !busy && links.isNotEmpty() && !invalid) { add(links); input = "" }
             }
         }
@@ -167,7 +167,7 @@ fun ServerList(profiles: List<SubscriptionProfile>, current: Int, filter: String
                     Action("Обновить все",!busy,click = refresh)
                 }
                 Toggle("Лучший пинг при подключении",settings.autoBest) { save(settings.copy(autoBest=it)) }
-                if(settings.autoBest) Text("Задержка TCP по всем подпискам. Для WireGuard выберите сервер вручную.",fontSize=13.sp,color=c.textMuted)
+                if(settings.autoBest) Text("Задержка TCP по всем подпискам. Если нет ответа TCP, используется самый быстрый UDP-сервер из замеренных.",fontSize=13.sp,color=c.textMuted)
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     val choices=listOf("Порядок подписки","По имени","По пингу","Избранные сверху","По скорости")
                     Box(Modifier.weight(1f)){ Choice(choices.getOrElse(settings.sorting){choices.first()},choices){save(settings.copy(sorting=it))} }
@@ -200,7 +200,7 @@ fun ServerList(profiles: List<SubscriptionProfile>, current: Int, filter: String
                     val ms = node.pingMs
                     Column(horizontalAlignment=Alignment.End) {
                         scores[key]?.let { Text(if (it<0) "Сбой" else "%.1f Мбит/с".format(it),fontSize=12.sp,color=if(it<0)c.pingBad else c.primary) }
-                        Text(ms?.let { "$it мс" } ?: "—",color = when { ms == null -> c.textMuted; ms < 120 -> c.pingGood; else -> c.pingMedium })
+                        Text(ms?.let { "$it мс" } ?: if(node.udpOnly)"UDP" else "—",color = when { ms == null -> c.textMuted; ms < 120 -> c.pingGood; else -> c.pingMedium })
                     }
                     IconButton({save(settings.copy(favorites=if(favorite)settings.favorites-key else settings.favorites+key))},Modifier.size(42.dp)) {
                         Icon(if(favorite) Icons.Outlined.Star else Icons.Outlined.StarBorder, "Избранное",tint=if(favorite)c.primary else c.textMuted)
@@ -224,20 +224,38 @@ fun SettingsPanel(settings: AppSettings, save: (AppSettings) -> Unit, navigate: 
     val c = LocalThemeColors.current
     PageColumn {
         Heading("Настройки")
+        var section by rememberSaveable { mutableIntStateOf(0) }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            listOf("Общие","Сеть","Данные").forEachIndexed { index,label ->
+                val selected = index==section
+                Surface(onClick={section=index},modifier=Modifier.weight(1f),shape=RoundedCornerShape(10.dp),
+                    border=BorderStroke(1.dp,if(selected)c.primary else c.border),
+                    color=if(selected)c.primary.copy(.09f) else c.surface) {
+                    Box(Modifier.height(42.dp),contentAlignment=Alignment.Center) {
+                        Text(label,fontWeight=FontWeight.Bold,color=if(selected)c.primary else c.secondaryText,fontSize=14.sp)
+                    }
+                }
+            }
+        }
+        if(section==0){
         LinkRow(Icons.Outlined.Link,"Подписки","Ссылки и список серверов") { navigate(Page.Subscriptions) }
         Panel {
             Text("Тема оформления",fontWeight = FontWeight.Bold)
             Choice(settings.theme.displayName,AppTheme.entries.map { it.displayName }) { save(settings.copy(theme = AppTheme.entries[it])) }
         }
-        SmartSettings(settings,save,busy)
-        AdvancedSettings(settings,save)
+        }
+        SmartSettings(settings,save,busy,section)
+        AdvancedSettings(settings,save,section)
+        if(section==2){
         Convenience(settings, busy, restore)
         Panel {
             Text("Конфиденциальность",fontWeight = FontWeight.Bold)
             Text("EROID не читает Android ID и модель телефона. HWID можно указать отдельно в карточке HTTPS-подписки. В экспорт он не входит.",fontSize = 14.sp,color = c.secondaryText)
         }
-        LinkRow(Icons.AutoMirrored.Outlined.AltRoute,"Что идёт через VPN",settings.core.traffic.summary) { navigate(Page.Traffic) }
-        LinkRow(Icons.Outlined.VerifiedUser,"Маршрутизация и защита","Параметры ядра") { navigate(Page.Protection) }
+         }else if(section==1){
+        LinkRow(Icons.AutoMirrored.Outlined.AltRoute,"Приложения и сайты",settings.core.traffic.summary) { navigate(Page.Traffic) }
+        LinkRow(Icons.Outlined.VerifiedUser,"Маршрутизация и защита","GeoSite, GeoIP, блокировка и DNS") { navigate(Page.Protection) }
+        }
         LinkRow(Icons.AutoMirrored.Outlined.ReceiptLong,"Журнал","События sing-box") { navigate(Page.Logs) }
     }
 }
@@ -251,25 +269,14 @@ internal fun Toggle(label: String, checked: Boolean, change: (Boolean) -> Unit) 
 }
 
 @Composable
-fun Protection(core: CoreConfig, save: (CoreConfig) -> Unit) {
+fun Protection(core: CoreConfig, trafficPage:()->Unit, save: (CoreConfig) -> Unit) {
     PageColumn {
-        Heading("Маршрутизация и защита")
+        Heading("Маршрутизация")
+        LinkRow(Icons.AutoMirrored.Outlined.AltRoute,"Приложения и сайты",core.traffic.summary,trafficPage)
+        RulesPanel(core){save(core.copy(rules=it,customBypassDomains=emptyList()))}
         Panel {
-            Text("Правила маршрутизации",fontWeight = FontWeight.Bold)
+            Text("Защита соединения",fontWeight=FontWeight.Bold)
             Toggle("Блокировать рекламу и трекеры через DNS",core.enableAdBlock) {save(core.copy(enableAdBlock=it))}
-            if (core.traffic.mode != TrafficMode.ALL) {
-                Text("Исключения действуют только в режиме «Весь трафик».", color = LocalThemeColors.current.secondaryText)
-            } else {
-                Text("Редактор правил GeoSite и GeoIP находится на вкладке «Трафик».")
-                Text("Домены без VPN через запятую", fontSize = 14.sp)
-                var bypass by remember { mutableStateOf(core.customBypassDomains.joinToString(", ")) }
-                OutlinedTextField(bypass, { bypass = it }, Modifier.fillMaxWidth())
-                val entries = bypass.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                val valid = entries.mapNotNull(::normalizeSite).distinct()
-                val ok = entries.all { normalizeSite(it) != null }
-                if (!ok) Text("Проверьте доменные имена", color = LocalThemeColors.current.pingBad)
-                Action("Сохранить исключения", ok) { save(core.copy(customBypassDomains = valid)) }
-            }
             if (core.traffic.mode != TrafficMode.SITES) Toggle("Блокировка QUIC (HTTP/3)",core.blockQuic) {save(core.copy(blockQuic = it))}
             Text("Изменения применятся при следующем подключении.", fontSize = 13.sp,color = LocalThemeColors.current.secondaryText)
         }

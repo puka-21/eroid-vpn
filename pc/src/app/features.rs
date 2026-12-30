@@ -1,13 +1,109 @@
 use super::*;
-use crate::{
-    geo,
-    runner::probe::Probe,
-    types::{Node, NodeType},
-};
+use crate::{geo, runner::probe::Probe, types::Node};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+const ACTIONS: [&str; 3] = ["block", "vpn", "direct"];
+const CAPTIONS: [&str; 3] = ["Блокировать", "Через VPN", "Напрямую"];
+struct Draft {
+    groups: [String; 3],
+    expanded: [bool; 3],
+    order: Vec<usize>,
+    sorted: bool,
+}
+impl Draft {
+    fn new(core: &crate::types::CoreConfig) -> Self {
+        let mut groups: [Vec<String>; 3] = Default::default();
+        let mut order = vec![];
+        let mut sorted = false;
+        for r in &core.custom_rules {
+            if let Some(i) = ACTIONS.iter().position(|s| *s == r.action) {
+                if !order.contains(&i) {
+                    order.push(i)
+                }
+                groups[i].push(if r.kind == "domain" {
+                    r.key.clone()
+                } else {
+                    format!("{}:{}", r.kind, r.key)
+                });
+            }
+        }
+        for s in core
+            .custom_bypass_domains
+            .split(',')
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        {
+            groups[2].push(s.to_owned())
+        }
+        for i in 0..3 {
+            if !order.contains(&i) {
+                order.push(i)
+            }
+        }
+        if core.custom_rules.is_empty() {
+            sorted = true
+        }
+        Self {
+            groups: groups.map(|a| a.join("\n")),
+            expanded: [false; 3],
+            order,
+            sorted,
+        }
+    }
+    fn lines(&self, core: &crate::types::CoreConfig) -> Result<String, String> {
+        let mut parts = vec![];
+        for &i in &self.order {
+            for s in self.groups[i]
+                .lines()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let raw = s.to_ascii_lowercase();
+                let target = if ["domain:", "ip:", "geosite:", "geoip:"]
+                    .iter()
+                    .any(|p| raw.starts_with(p))
+                {
+                    raw
+                } else if raw.contains('/')
+                    && !raw.contains("://")
+                    && raw
+                        .split('/')
+                        .next()
+                        .unwrap_or("")
+                        .parse::<std::net::IpAddr>()
+                        .is_ok()
+                {
+                    format!("ip:{raw}")
+                } else if let Ok(ip) = raw.parse::<std::net::IpAddr>() {
+                    format!("ip:{ip}/{}", if ip.is_ipv4() { 32 } else { 128 })
+                } else {
+                    format!(
+                        "domain:{}",
+                        traffic::normalize_site(s).ok_or_else(|| format!(
+                            "{} · проверьте строку {}",
+                            CAPTIONS[i],
+                            parts.len() + 1
+                        ))?
+                    )
+                };
+                let row = format!("{} {target}", ACTIONS[i]);
+                if !parts.contains(&row) {
+                    parts.push(row)
+                }
+            }
+        }
+        // Older user lists may interleave actions. Preserve existing precedence until explicit reordering.
+        if !self.sorted {
+            let original: Vec<_> = core.custom_rules.iter().map(geo::Rule::line).collect();
+            parts.sort_by_key(|s| original.iter().position(|r| r == s).unwrap_or(usize::MAX));
+        }
+        Ok(parts.join("\n"))
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Features {
+    pub section: u8,
     pub page: Option<(ViewScreen, Instant)>,
     pub probe: Option<Probe>,
     pub auto: Option<Receiver<Vec<(String, Option<i64>)>>>,
@@ -16,7 +112,7 @@ pub(super) struct Features {
     location: Option<Receiver<Option<String>>>,
     ip: String,
     identity: Option<Instant>,
-    editor: Option<String>,
+    editor: Option<Draft>,
     save: Option<Receiver<Result<Vec<geo::Rule>, String>>>,
     status: String,
     site: String,
@@ -43,7 +139,7 @@ fn best(nodes: &[Node]) -> Option<usize> {
     nodes
         .iter()
         .enumerate()
-        .filter(|(_, n)| n.node_type != NodeType::Endpoint && crate::generator::supported_node(n))
+        .filter(|(_, n)| !crate::pinger::udp_only(n) && crate::generator::supported_node(n))
         .filter_map(|(i, n)| n.ping.filter(|p| *p > 0).map(|p| (i, p)))
         .min_by_key(|(_, p)| *p)
         .map(|(i, _)| i)
@@ -81,7 +177,23 @@ impl VpnApp {
                     for (n, (_, p)) in self.settings.nodes.iter_mut().zip(results) {
                         n.ping = p
                     }
-                    if let Some(i) = best(&self.settings.nodes) {
+                    let measured = self
+                        .settings
+                        .nodes
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, n)| crate::pinger::udp_only(n))
+                        .filter_map(|(i, n)| {
+                            self.bench
+                                .scores
+                                .get(&n.key())?
+                                .as_ref()
+                                .ok()
+                                .map(|v| (i, *v))
+                        })
+                        .max_by(|a, b| a.1.total_cmp(&b.1))
+                        .map(|(i, _)| i);
+                    if let Some(i) = best(&self.settings.nodes).or(measured) {
                         self.settings.selected_idx = Some(i);
                         self.save_settings();
                         self.features.skip_once = true;
@@ -89,7 +201,7 @@ impl VpnApp {
                         self.features.skip_once = false;
                     } else {
                         self.error_banner =
-                            Some("Нет ответа по TCP. Для WireGuard выберите сервер вручную.".into())
+                            Some("Нет ответа по TCP. Для UDP замерьте скорость или выберите сервер вручную.".into())
                     }
                 }
             }
@@ -117,6 +229,8 @@ impl VpnApp {
             match saved {
                 Ok(rules) => {
                     self.settings.core_config.custom_rules = rules;
+                    self.settings.core_config.custom_bypass_domains.clear();
+                    self.syntax_check_result = None;
                     self.features.editor = None;
                     self.features.result.clear();
                     self.features.check = None;
@@ -212,7 +326,8 @@ impl VpnApp {
     }
 
     pub(super) fn extra_settings(&mut self, ui: &mut egui::Ui, c: &ThemeColors) {
-        panel(c,16.).show(ui,|ui|{
+        if self.features.section == 1 {
+            panel(c,16.).show(ui,|ui|{
             ui.set_width(ui.available_width());
             ui.label(title("Автоподключение",16.));
             ui.label("При запуске программы, пока EROID открыт и разблокирован. Первые запросы могут пройти до подключения.");
@@ -245,32 +360,34 @@ impl VpnApp {
             if ui.checkbox(&mut self.settings.options.reminders,"Напоминать о сроке подписки").changed(){self.features.reminders=None;self.save_settings();}
             ui.small("В трее за 7, 3 и 1 день и по истечении срока, если провайдер сообщил дату.");
         });
-        panel(c, 16.).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(title("Трафик TUN", 16.));
-            ui.small("Интерфейс туннеля, включая исключения. Дни по UTC.");
-            let today = now() / 86400;
-            for (days, label) in [(1, "Сегодня"), (7, "7 дней"), (30, "30 дней")] {
-                let [a, b] = self
-                    .settings
-                    .options
-                    .counters
-                    .iter()
-                    .filter(|(d, _)| **d <= today && today - **d < days)
-                    .fold([0u64; 2], |[a, b], (_, v)| [a + v[0], b + v[1]]);
-                ui.label(format!(
-                    "{label}   ↓ {:.2}   ↑ {:.2} МиБ",
-                    a as f64 / 1048576.,
-                    b as f64 / 1048576.
-                ));
-            }
-            if ui.button("Сбросить статистику").clicked() {
-                self.settings.options.counters.clear();
-                self.save_settings();
-            }
-        });
+        } else if self.features.section == 2 {
+            panel(c, 16.).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(title("Трафик TUN", 16.));
+                ui.small("Интерфейс туннеля, включая исключения. Дни по UTC.");
+                let today = now() / 86400;
+                for (days, label) in [(1, "Сегодня"), (7, "7 дней"), (30, "30 дней")]
+                {
+                    let [a, b] = self
+                        .settings
+                        .options
+                        .counters
+                        .iter()
+                        .filter(|(d, _)| **d <= today && today - **d < days)
+                        .fold([0u64; 2], |[a, b], (_, v)| [a + v[0], b + v[1]]);
+                    ui.label(format!(
+                        "{label}   ↓ {:.2}   ↑ {:.2} МиБ",
+                        a as f64 / 1048576.,
+                        b as f64 / 1048576.
+                    ));
+                }
+                if ui.button("Сбросить статистику").clicked() {
+                    self.settings.options.counters.clear();
+                    self.save_settings();
+                }
+            });
+        }
     }
-
     pub(super) fn ip_panel(&mut self, ui: &mut egui::Ui, running: bool) {
         let f = &mut self.features;
         if f.identity != self.session.start {
@@ -325,32 +442,108 @@ impl VpnApp {
     pub(super) fn rule_panel(&mut self, ui: &mut egui::Ui, c: &ThemeColors) {
         let f = &mut self.features;
         let core = &self.settings.core_config;
-        panel(c,14.).show(ui,|ui|{
+        if core.traffic.mode == TrafficMode::All {
+            let draft = f.editor.get_or_insert_with(|| Draft::new(core));
+            ui.horizontal(|ui| {
+                ui.label(title("Правила", 17.));
+                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.small("Первое совпадение");
+                });
+            });
+            let labels = ["ads.example.org", "geosite:youtube", "geoip:in"];
+            let palettes = [c.danger, c.accent, Color32::from_rgb(98, 183, 255)];
+            for (rank, i) in draft.order.clone().into_iter().enumerate() {
+                ui.push_id(("route-group",i),|ui|{
+                    let color=palettes[i];
+                    panel(c,12.).stroke(Stroke::new(1.0_f32,if draft.expanded[i]{color}else{c.border})).show(ui,|ui|{
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui|{
+                            let n=draft.groups[i].lines().filter(|s|!s.trim().is_empty()).count();
+                            let caption=format!("{}  {}   ·   {n}",if draft.expanded[i]{"−"}else{"+"},CAPTIONS[i]);
+                            if ui.add_sized([(ui.available_width()-48.).max(115.),36.],egui::Button::new(title(caption,15.).color(color)).fill(color.gamma_multiply(0.09))).clicked(){draft.expanded[i]=!draft.expanded[i];}
+                            if ui.add_enabled(rank>0 && f.save.is_none(),egui::Button::new("↑")).on_hover_text("Повысить приоритет группы").clicked(){draft.order.swap(rank,rank-1);draft.sorted=true;f.status.clear();}
+                        });
+                        if draft.expanded[i]{
+                            if ui.add_enabled(f.save.is_none(),egui::TextEdit::multiline(&mut draft.groups[i]).hint_text(labels[i]).desired_rows(3).desired_width(f32::INFINITY)).changed(){f.status.clear();}
+                            ui.small("Домен, IP, подсеть, geosite:имя или geoip:код. По одному на строку.");
+                        }else if !draft.groups[i].is_empty(){
+                            ui.add(egui::Label::new(RichText::new(draft.groups[i].lines().take(3).collect::<Vec<_>>().join("   ·   ")).color(c.text_secondary).size(12.)).truncate());
+                        }
+                    });
+                });
+            }
+            if !draft.sorted {
+                ui.small("Сохранён прежний порядок. Новые записи идут в конец. Стрелка задаёт порядок по группам.");
+            }
+            ui.small(
+                "При сохранении наборы обновляются с GitHub. Остальные адреса идут через VPN.",
+            );
+            if f.save.is_some() {
+                ui.spinner();
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Сохранить правила").clicked() {
+                        match draft.lines(core) {
+                            Ok(value) => {
+                                let (tx, rx) = channel();
+                                f.save = Some(rx);
+                                f.status = "Загрузка наборов…".into();
+                                thread::spawn(move || {
+                                    let _ = tx.send(geo::prepare(&value));
+                                });
+                            }
+                            Err(e) => f.status = e,
+                        }
+                    }
+                    if ui.button("Отменить").clicked() {
+                        *draft = Draft::new(core);
+                        f.status.clear();
+                    }
+                });
+            }
+            if !f.status.is_empty() {
+                ui.label(&f.status);
+            }
+        } else {
+            ui.label("Для правил по доменам и IP выберите «Весь трафик».");
+        }
+        panel(c, 14.).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(title("Проверка маршрута",16.));
-            ui.horizontal(|ui|{
-                if ui.add(egui::TextEdit::singleline(&mut f.site).hint_text("example.org").desired_width((ui.available_width()-120.).max(60.))).changed(){f.result.clear();f.check=None;}
-                if ui.add_enabled(f.check.is_none(),egui::Button::new("Проверить")).clicked(){
-                    if let Some(name)=traffic::normalize_site(&f.site){
-                        let core=core.clone();
-                        let(tx,rx)=channel();f.check=Some(rx);
-                        thread::spawn(move||{let _=tx.send(geo::preview(&core,&name));});
-                    }else{f.result="Введите адрес сайта".into()}
+            ui.label(title("Проверка маршрута", 16.));
+            ui.horizontal(|ui| {
+                if ui
+                    .add(
+                        egui::TextEdit::singleline(&mut f.site)
+                            .hint_text("example.org")
+                            .desired_width((ui.available_width() - 120.).max(60.)),
+                    )
+                    .changed()
+                {
+                    f.result.clear();
+                    f.check = None;
+                }
+                if ui
+                    .add_enabled(f.check.is_none(), egui::Button::new("Проверить"))
+                    .clicked()
+                {
+                    if let Some(name) = traffic::normalize_site(&f.site) {
+                        let core = core.clone();
+                        let (tx, rx) = channel();
+                        f.check = Some(rx);
+                        thread::spawn(move || {
+                            let _ = tx.send(geo::preview(&core, &name));
+                        });
+                    } else {
+                        f.result = "Введите адрес сайта".into()
+                    }
                 }
             });
             ui.small("Оценка по сохранённым правилам. Для IP используется системный DNS.");
-            if f.check.is_some(){ui.spinner();}else if !f.result.is_empty(){ui.colored_label(c.accent,&f.result);}
-            ui.collapsing(format!("Редактор пользовательских правил ({})",core.custom_rules.len()),|ui|{
-                ui.label("Только для режима «Всё». Первое совпадение сверху. Наборы GeoSite и GeoIP загружаются с GitHub при сохранении.");
-                ui.monospace("vpn geosite:youtube\ndirect geoip:in\nblock domain:example.org\nvpn ip:203.0.113.0/24");
-                let input=f.editor.get_or_insert_with(||core.custom_rules.iter().map(geo::Rule::line).collect::<Vec<_>>().join("\n"));
-                ui.add_enabled(f.save.is_none(),egui::TextEdit::multiline(input).hint_text("По одному правилу на строку").desired_rows(5).desired_width(f32::INFINITY));
-                if f.save.is_some(){ui.spinner();}else if ui.button("Сохранить и обновить наборы").clicked(){
-                    let value=input.clone();let (tx,rx)=channel();f.save=Some(rx);f.status.clear();
-                    thread::spawn(move||{let _=tx.send(geo::prepare(&value));});
-                }
-                if !f.status.is_empty(){ui.label(&f.status);}
-            });
+            if f.check.is_some() {
+                ui.spinner();
+            } else if !f.result.is_empty() {
+                ui.colored_label(c.accent, &f.result);
+            }
         });
     }
 }
@@ -358,6 +551,23 @@ impl VpnApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn draft_preserves_precedence_and_combines_old_exceptions() {
+        let mut core = crate::types::CoreConfig::default();
+        let text = "direct domain:one.example\nvpn domain:example.org\ndirect domain:two.example";
+        core.custom_rules = geo::prepare(text).unwrap();
+        core.custom_bypass_domains = "legacy.example".into();
+        let mut d = Draft::new(&core);
+        assert_eq!(
+            d.lines(&core).unwrap(),
+            format!("{text}\ndirect domain:legacy.example")
+        );
+        d.groups[0] = "198.51.100.1\nhttps://ads.example/path".into();
+        assert!(d
+            .lines(&core)
+            .unwrap()
+            .ends_with("block ip:198.51.100.1/32\nblock domain:ads.example"));
+    }
     #[test]
     fn best_skips_missing_and_expiry_rounds_up() {
         assert_eq!(threshold(8 * 86400, 0), None);

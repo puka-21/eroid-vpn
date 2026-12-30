@@ -117,7 +117,10 @@ impl VpnApp {
         let traffic = &mut self.settings.core_config.traffic;
         let editor = &mut self.traffic;
         let before = traffic.clone();
-        ui.label(title("Что идёт через VPN", 21.));
+        if ui.button("‹  Маршрутизация").clicked() {
+            self.current_screen = ViewScreen::Protection;
+        }
+        ui.label(title("Приложения и сайты", 21.));
         panel(c, 16.).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.columns(3, |cols| {
@@ -144,7 +147,7 @@ impl VpnApp {
         }
         let hint = match traffic.mode {
             TrafficMode::Apps if traffic.exclude => "Отмеченные программы подключатся напрямую. Остальные — через VPN.",
-                TrafficMode::All => "Обычный режим с учётом ваших исключений. Режим TUN или прокси выбирается в настройках маршрутизации.",
+                TrafficMode::All => "Работают правила маршрутизации. Выбрать TUN или прокси можно на главной.",
                 TrafficMode::Apps => "VPN для программ с выбранными именами .exe. Остальные подключатся напрямую.",
                 TrafficMode::Sites => "VPN для выбранных доменов и их поддоменов. Остальной трафик идёт напрямую. Если браузер скрывает домен, выберите сам браузер в разделе «Приложения».",
             };
@@ -255,7 +258,6 @@ impl VpnApp {
             self.features.result.clear();
             self.features.check = None;
         }
-        self.rule_panel(ui, c);
     }
 }
 

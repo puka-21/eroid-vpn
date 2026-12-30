@@ -20,6 +20,7 @@ fun supportedNode(node: Node): Boolean {
         } == true
         NodeType.TROJAN -> !node.trojan?.password.isNullOrBlank()
         NodeType.WIREGUARD -> node.wireguard?.let { it.privateKey.isNotBlank() && it.peerPublicKey.isNotBlank() } == true
-        else -> false
+        NodeType.UNKNOWN -> false
+        else -> !node.extra.isNullOrBlank() && node.extra.length <= 65536
     }
 }

@@ -1,13 +1,13 @@
-# Проверка и сборка EROID VPN 1.6.0
+# Проверка и сборка EROID VPN 1.7.0
 
 ## Проверка загрузки
 
-[Релиз 1.6.0](https://github.com/puka-21/eroid-vpn/releases/tag/v1.6.0) содержит EXE, два APK, `SHA256SUMS.txt`, сведения о сборке `BUILD-INFO.json` и отделённую подпись CMS `BUILD-INFO.p7s`. В JSON записаны коммит, версии инструментов, параметры сборки и SHA-256 файлов. Дополнительный файл `BUILD-INFO.sig` содержит подпись SHA256withRSA тем же ключом для встроенного обновления Android. Windows использует CMS из `BUILD-INFO.p7s`. Обе подписи охватывают исходные байты JSON. Не пересохраняйте его перед проверкой.
+[Релиз 1.7.0](https://github.com/puka-21/eroid-vpn/releases/tag/v1.7.0) содержит EXE, два APK, `SHA256SUMS.txt`, сведения о сборке `BUILD-INFO.json` и отделённую подпись CMS `BUILD-INFO.p7s`. В JSON записаны коммит, версии инструментов, параметры сборки и SHA-256 файлов. Дополнительный файл `BUILD-INFO.sig` содержит подпись SHA256withRSA тем же ключом для встроенного обновления Android. Windows использует CMS из `BUILD-INFO.p7s`. Обе подписи охватывают исходные байты JSON. Не пересохраняйте его перед проверкой.
 
-Скачайте нужный файл и обе части подписанных сведений в одну папку. Возьмите [скрипт проверки из тега v1.6.0](https://github.com/puka-21/eroid-vpn/blob/v1.6.0/tools/Verify-Release.ps1). Проверьте, что в нём указан ожидаемый отпечаток сертификата. Из корня исходников выполните в PowerShell 7 или новее
+Скачайте нужный файл и обе части подписанных сведений в одну папку. Возьмите [скрипт проверки из тега v1.7.0](https://github.com/puka-21/eroid-vpn/blob/v1.7.0/tools/Verify-Release.ps1). Проверьте, что в нём указан ожидаемый отпечаток сертификата. Из корня исходников выполните в PowerShell 7 или новее
 
 ```powershell
-./tools/Verify-Release.ps1 -Directory ./downloads -Artifact EROID-VPN-1.6.0.exe
+./tools/Verify-Release.ps1 -Directory ./downloads -Artifact EROID-VPN-1.7.0.exe
 ```
 
 Замените имя на имя нужного APK или скачайте все семь файлов релиза и опустите параметр `-Artifact`. Скрипт сверяет сертификат по отпечатку, проверяет подпись сведений о сборке и сравнивает SHA-256 скачанных файлов. Он не добавляет сертификаты в хранилище доверенных. При несовпадении не запускайте файл.
@@ -26,13 +26,13 @@
 **Windows**. Сертификат самоподписанный, без доверенной метки времени. Windows может показать неизвестного издателя и ошибку доверия к цепочке. Не добавляйте его в корневые центры сертификации. Для просмотра отпечатка в PowerShell 7 на Windows выполните
 
 ```powershell
-(Get-AuthenticodeSignature ./downloads/EROID-VPN-1.6.0.exe).SignerCertificate.GetCertHashString('SHA256')
+(Get-AuthenticodeSignature ./downloads/EROID-VPN-1.7.0.exe).SignerCertificate.GetCertHashString('SHA256')
 ```
 
 **Android**. Оба релизных пакета используют отдельный ключ, схемы подписи v2 и v3. Команда из Android SDK Build Tools проверяет подписи и показывает отпечаток
 
 ```shell
-apksigner verify --verbose --print-certs downloads/EROID-VPN-1.6.0-arm.apk
+apksigner verify --verbose --print-certs downloads/EROID-VPN-1.7.0-arm.apk
 ```
 
 Для простой проверки целостности можно сравнить `Get-FileHash -Algorithm SHA256` или `sha256sum -c SHA256SUMS.txt` с опубликованными значениями. Сама по себе контрольная сумма не удостоверяет автора файла.
@@ -42,7 +42,7 @@ apksigner verify --verbose --print-certs downloads/EROID-VPN-1.6.0-arm.apk
 Клонируйте репозиторий с установленным Git LFS. Из корня клона выполните
 
 ```shell
-git checkout v1.6.0
+git checkout v1.7.0
 git lfs pull
 git rev-parse HEAD
 ```
@@ -56,20 +56,20 @@ git rev-parse HEAD
 ```powershell
 cargo test --locked
 cargo build --release --locked
-Copy-Item ./target/release/eroid-vpn.exe ./EROID-VPN-1.6.0.exe
+Copy-Item ./target/release/eroid-vpn.exe ./EROID-VPN-1.7.0.exe
 ```
 
 Для подписи своей сборки используйте собственный сертификат подписи кода с закрытым ключом в хранилище текущего пользователя. Передайте SHA-1 идентификатор сертификата в переменной `EROID_CERT_ID`. Параметр `/sha1` выбирает сертификат, хеш файла задаётся через `/fd SHA256`.
 
 ```powershell
-signtool sign /fd SHA256 /sha1 "$env:EROID_CERT_ID" /s My /d "EROID VPN 1.6.0" EROID-VPN-1.6.0.exe
+signtool sign /fd SHA256 /sha1 "$env:EROID_CERT_ID" /s My /d "EROID VPN 1.7.0" EROID-VPN-1.7.0.exe
 ```
 
 [Документация SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)
 
 ### Android
 
-Использовались JDK 21, Gradle 8.9, Android Gradle Plugin 8.7.2, Kotlin 2.0.21, Android SDK 35 и Build Tools 36.0.0 для проверки и подписи. Минимальная версия Android 7.0 (API 24). Пакет релиза `com.eroid.vpn.release`, версия 1.6.0, код версии 7. Тестовая сборка имеет суффикс `.debug`.
+Использовались JDK 21, Gradle 8.9, Android Gradle Plugin 8.7.2, Kotlin 2.0.21, Android SDK 35 и Build Tools 36.0.0 для проверки и подписи. Минимальная версия Android 7.0 (API 24). Пакет релиза `com.eroid.vpn.release`, версия 1.7.0, код версии 8. Тестовая сборка имеет суффикс `.debug`.
 
 Укажите SDK в переменной `ANDROID_HOME` или в локальном `local.properties`. В каталоге `android` выполните
 
@@ -88,9 +88,9 @@ ARM включает armeabi-v7a и arm64-v8a. Универсальная сбо
 Подпишите каждый файл собственным релизным ключом за пределами репозитория. Укажите путь в `EROID_KEYSTORE` и псевдоним ключа в `EROID_ALIAS`. Введите пароль по запросу инструмента.
 
 ```powershell
-apksigner sign --ks "$env:EROID_KEYSTORE" --ks-key-alias "$env:EROID_ALIAS" --out EROID-VPN-1.6.0-arm.apk arm-unsigned.apk
-apksigner sign --ks "$env:EROID_KEYSTORE" --ks-key-alias "$env:EROID_ALIAS" --out EROID-VPN-1.6.0.apk universal-unsigned.apk
-foreach ($apk in 'EROID-VPN-1.6.0-arm.apk','EROID-VPN-1.6.0.apk') {
+apksigner sign --ks "$env:EROID_KEYSTORE" --ks-key-alias "$env:EROID_ALIAS" --out EROID-VPN-1.7.0-arm.apk arm-unsigned.apk
+apksigner sign --ks "$env:EROID_KEYSTORE" --ks-key-alias "$env:EROID_ALIAS" --out EROID-VPN-1.7.0.apk universal-unsigned.apk
+foreach ($apk in 'EROID-VPN-1.7.0-arm.apk','EROID-VPN-1.7.0.apk') {
     zipalign -c -P 16 4 $apk
     apksigner verify --verbose --print-certs $apk
 }

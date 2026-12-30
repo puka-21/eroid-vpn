@@ -12,8 +12,8 @@ android {
         applicationId = "com.eroid.vpn"
         minSdk = 24
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.6.0"
+        versionCode = 8
+        versionName = "1.7.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -70,6 +70,7 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
     implementation(libs.okhttp)
     implementation(libs.gson)
+    implementation("org.yaml:snakeyaml:2.4")
     implementation(libs.kotlinx.coroutines.android)
     implementation(files("libs/libbox.aar"))
 }

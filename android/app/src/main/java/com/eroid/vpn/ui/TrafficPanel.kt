@@ -41,7 +41,7 @@ internal fun launchableApps(context: Context): List<AppItem> {
 }
 
 @Composable
-fun TrafficPanel(traffic: Traffic, active: Traffic?, nodes: List<Node>, core: CoreConfig, saveRules:(List<com.eroid.vpn.core.GeoRule>)->Unit, save: (Traffic) -> Unit) {
+fun TrafficPanel(traffic: Traffic, active: Traffic?, nodes: List<Node>, back:()->Unit, save: (Traffic) -> Unit) {
     val c = LocalThemeColors.current
     val context = LocalContext.current.applicationContext
     val focus = LocalFocusManager.current
@@ -68,7 +68,8 @@ fun TrafficPanel(traffic: Traffic, active: Traffic?, nodes: List<Node>, core: Co
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(vertical = 18.dp)) {
         item {
-            Heading("Что идёт через VPN")
+            Action("‹  Маршрутизация",click=back)
+            Heading("Приложения и сайты")
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 TrafficMode.entries.forEach { mode ->
@@ -88,7 +89,7 @@ fun TrafficPanel(traffic: Traffic, active: Traffic?, nodes: List<Node>, core: Co
                 }
             }
         }
-        item { RulesPanel(core,saveRules) }
+
         item {
             Panel {
                 if (traffic.mode == TrafficMode.APPS) {

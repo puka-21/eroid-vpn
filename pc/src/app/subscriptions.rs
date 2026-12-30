@@ -315,7 +315,7 @@ impl VpnApp {
             ui.set_width(ui.available_width());
             ui.label(title("Добавить подписки", 16.));
             ui.label(
-                RichText::new("HTTPS-подписки или защищённые профили, каждый с новой строки. Для VLESS нужен TLS или Reality.")
+                RichText::new("HTTPS-подписка, QR или ссылки по одной на строку. Поддерживаются Hysteria 2, VLESS, VMess, TUIC, Shadowsocks и другие протоколы.")
                     .color(c.text_secondary),
             );
             egui::ScrollArea::vertical()

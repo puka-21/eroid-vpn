@@ -189,63 +189,7 @@ pub fn parse_trojan(raw: &str) -> Option<Node> {
 }
 
 pub fn parse_shadowsocks(raw: &str) -> Option<Node> {
-    let clean = raw.strip_prefix("ss://")?;
-    let mut parts = clean.splitn(2, '#');
-    let main_part = parts.next()?;
-    let tag = parts.next().map(urlencoding_decode).unwrap_or_default();
-
-    let (user_info, host, port) = if let Some((user_info, host_port)) = main_part.split_once('@') {
-        let (h, p_str) = host_port.split_once(':')?;
-        let p: u16 = p_str.parse().ok()?;
-        (user_info.to_string(), h.to_string(), p)
-    } else {
-        let decoded = safe_b64decode(main_part)?;
-        let (user_info, host_port) = decoded.split_once('@')?;
-        let (h, p_str) = host_port.split_once(':')?;
-        let p: u16 = p_str.parse().ok()?;
-        (user_info.to_string(), h.to_string(), p)
-    };
-
-    if host == "0.0.0.0" {
-        return None;
-    }
-
-    let (method, password) = if let Some(decoded_user) = safe_b64decode(&user_info) {
-        if let Some((m, pw)) = decoded_user.split_once(':') {
-            (m.to_string(), pw.to_string())
-        } else {
-            return None;
-        }
-    } else if let Some((m, pw)) = user_info.split_once(':') {
-        (m.to_string(), pw.to_string())
-    } else {
-        return None;
-    };
-
-    let final_tag = if tag.is_empty() {
-        format!("SS-{host}:{port}")
-    } else {
-        tag
-    };
-
-    let outbound = serde_json::json!({
-        "type": "shadowsocks",
-        "tag": final_tag,
-        "server": host,
-        "server_port": port,
-        "method": method,
-        "password": password
-    });
-
-    Some(Node {
-        name: final_tag,
-        node_type: NodeType::Outbound,
-        protocol: "Shadowsocks".to_string(),
-        config: outbound,
-        address: host,
-        port,
-        ping: None,
-    })
+    crate::protocols::link(raw)
 }
 
 pub fn parse_wireguard_or_awg(raw: &str) -> Option<Node> {
@@ -347,7 +291,7 @@ pub fn parse_link(line: &str) -> Option<Node> {
     } else if t.starts_with("wireguard://") || t.starts_with("awg://") || t.starts_with("wg://") {
         parse_wireguard_or_awg(t)
     } else {
-        None
+        crate::protocols::link(t)
     }
 }
 
@@ -381,7 +325,7 @@ fn subscription_request(input: &str, hwid: &str) -> Result<ureq::Request, String
         .redirects(0)
         .build()
         .get(url.as_str())
-        .set("User-Agent", "EROID-VPN/1.6")
+        .set("User-Agent", "EROID-VPN/1.7")
         .timeout(std::time::Duration::from_secs(20));
     Ok(if hwid.is_empty() {
         req
@@ -458,7 +402,7 @@ fn parse_subscription(input: &str, hwid: &str) -> Result<SubscriptionResult, Str
     // 0. Try a JSON subscription with outbound definitions
     let content = content.trim_start_matches('\u{feff}').to_owned();
     let content = safe_b64decode(&content)
-        .filter(|s| s.trim().starts_with(['{', '[']))
+        .filter(|s| s.trim().starts_with(['[', '{']) || s.contains("proxies:"))
         .unwrap_or(content);
     if content.trim().starts_with(['[', '{']) {
         let json_nodes = parse_remnawave_json(&content);
@@ -476,7 +420,16 @@ fn parse_subscription(input: &str, hwid: &str) -> Result<SubscriptionResult, Str
     if content.contains("proxies:") {
         if let Ok(yaml_val) = serde_yaml::from_str::<serde_yaml::Value>(&content) {
             if let Some(proxies) = yaml_val.get("proxies").and_then(|p| p.as_sequence()) {
-                for p in proxies {
+                for p in proxies.iter().take(4096) {
+                    if nodes.len() >= 512 {
+                        break;
+                    }
+                    if let Ok(value) = serde_json::to_value(p) {
+                        if let Some(node) = crate::protocols::profile_node(&value, None) {
+                            nodes.push(node);
+                            continue;
+                        }
+                    }
                     let p_type = p
                         .get("type")
                         .and_then(|t| t.as_str())
@@ -502,7 +455,21 @@ fn parse_subscription(input: &str, hwid: &str) -> Result<SubscriptionResult, Str
                         continue;
                     }
 
-                    if p_type == "vless" {
+                    if p_type == "trojan" {
+                        if let Some(pass) = p.get("password").and_then(|v| v.as_str()) {
+                            let tls = p.get("sni").and_then(|s| s.as_str()).unwrap_or(&server);
+                            let config = serde_json::json!({"type":"trojan","server":server,"server_port":port,"password":pass,"tls":{"enabled":true,"server_name":tls}});
+                            nodes.push(Node {
+                                name,
+                                address: server,
+                                port,
+                                node_type: NodeType::Outbound,
+                                protocol: "Trojan".into(),
+                                config,
+                                ping: None,
+                            });
+                        }
+                    } else if p_type == "vless" {
                         let uuid = p
                             .get("uuid")
                             .and_then(|u| u.as_str())
@@ -613,7 +580,7 @@ fn parse_subscription(input: &str, hwid: &str) -> Result<SubscriptionResult, Str
     }
 }
 
-fn urlencoding_decode(s: &str) -> String {
+pub(crate) fn urlencoding_decode(s: &str) -> String {
     let query = format!("v={}", s.replace('+', "%2B").replace('&', "%26"));
     url::form_urlencoded::parse(query.as_bytes())
         .next()
@@ -636,14 +603,40 @@ pub fn parse_remnawave_json(content: &str) -> Vec<Node> {
         .map(Vec::as_slice)
         .unwrap_or_else(|| std::slice::from_ref(&val))
     {
-        let Some(list) = item["outbounds"].as_array() else {
-            continue;
-        };
+        let mut list: Vec<_> = ["outbounds", "endpoints", "proxies"]
+            .iter()
+            .filter_map(|k| item[*k].as_array())
+            .flatten()
+            .collect();
+        if list.is_empty() {
+            list.push(item)
+        }
         let title = field(item, &["remarks", "name"]);
-        for ob in list {
+        for &ob in &list {
+            if nodes.len() >= 512 {
+                return nodes;
+            }
+            if let Some(n) = crate::protocols::profile_node(ob, title) {
+                nodes.push(n);
+                continue;
+            }
             let protocol = field(ob, &["protocol", "type"])
                 .unwrap_or("")
                 .to_ascii_lowercase();
+            if protocol == "vmess" {
+                for endpoint in ob["settings"]["vnext"].as_array().into_iter().flatten() {
+                    for user in endpoint["users"].as_array().into_iter().flatten() {
+                        let v = json!({"type":"vmess","name":field(ob,&["tag"]).or(title),"server":endpoint["address"],"port":endpoint["port"],"id":user["id"],"aid":user["alterId"],"scy":user["security"],"streamSettings":ob["streamSettings"]});
+                        if let Some(n) = crate::protocols::profile_node(&v, title) {
+                            nodes.push(n);
+                            if nodes.len() >= 512 {
+                                return nodes;
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
             if !matches!(protocol.as_str(), "vless" | "trojan" | "shadowsocks") {
                 continue;
             }

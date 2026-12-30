@@ -356,7 +356,7 @@ impl VpnApp {
                     &mut self.settings.options.auto_best,
                     "Лучший пинг при подключении",
                 )
-                .on_hover_text("TCP по всем подпискам. Для WireGuard используйте ручной выбор.")
+                .on_hover_text("TCP по всем подпискам. Для серверов UDP используйте выбор вручную или тест скорости.")
                 .changed();
             if changed {
                 self.features.auto = None;
@@ -515,8 +515,21 @@ impl VpnApp {
     }
 
     fn render_protection_screen(&mut self, ui: &mut egui::Ui, c: &ThemeColors) {
-        ui.label(title("Маршрутизация и защита", 21.));
-        self.mode_select(ui, c);
+        ui.label(title("Маршрутизация", 21.));
+        if row(
+            ui,
+            c,
+            Icon::Route,
+            "Приложения и сайты",
+            &self.settings.core_config.traffic.summary(),
+        )
+        .clicked()
+        {
+            self.open_traffic();
+        }
+        self.rule_panel(ui, c);
+        ui.separator();
+        ui.label(title("Защита соединения", 17.));
         let mut changed = false;
         if self.settings.mode == RunMode::Tun
             && self.settings.core_config.traffic.mode == TrafficMode::All
@@ -533,22 +546,12 @@ impl VpnApp {
             );
         }
         let core = &mut self.settings.core_config;
-        panel(c, 18.).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(title("Правила маршрутизации", 16.));
-            if core.traffic.mode != TrafficMode::All {
-                ui.label("Исключения действуют только в режиме «Весь трафик».");
-                return;
-            }
-            ui.label("Пользовательские правила редактируются в разделе «Трафик».");
-            ui.label(RichText::new("Домены без VPN через запятую").color(c.text_secondary));
-            changed |= ui
-                .add(
-                    egui::TextEdit::singleline(&mut core.custom_bypass_domains)
-                        .desired_width(f32::INFINITY),
-                )
-                .changed();
-        });
+        changed |= ui
+            .checkbox(
+                &mut core.enable_adblock,
+                "Блокировать рекламу и трекеры через DNS",
+            )
+            .changed();
         panel(c, 18.).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(title("Параметры sing-box", 16.));
@@ -621,8 +624,8 @@ impl VpnApp {
         for key in ["outbounds", "endpoints"] {
             if let Some(servers) = cfg.get_mut(key).and_then(|s| s.as_array_mut()) {
                 for server in servers {
-                    if server["tag"] == "proxy-out" {
-                        *server = serde_json::json!({"tag":"proxy-out","type":server["type"],"profile":"скрыто"});
+                    if server["type"] != "direct" {
+                        *server = serde_json::json!({"tag":server["tag"],"type":server["type"],"profile":"скрыто"});
                     }
                 }
             }
@@ -632,47 +635,76 @@ impl VpnApp {
 
     fn render_settings_screen(&mut self, ui: &mut egui::Ui, c: &ThemeColors) {
         ui.label(title("Настройки", 21.));
-        if row(ui, c, Icon::Link, "Подписки", "Ссылки и список серверов").clicked()
-        {
-            self.current_screen = ViewScreen::Subscription;
-        }
-        panel(c, 16.).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(title("Тема оформления", 16.));
-            let themes = [
-                (AppTheme::Nordic, "EROID Lime"),
-                (AppTheme::Void, "Void OLED"),
-                (AppTheme::Cyberpunk, "Cyberpunk Neon"),
-                (AppTheme::Emerald, "Emerald Mint"),
-                (AppTheme::TokyoNight, "Tokyo Night"),
-            ];
-            let previous = self.settings.theme;
-            let name = themes.iter().find(|(key, _)| *key == previous).unwrap().1;
-            egui::ComboBox::from_id_source("theme")
-                .width(ui.available_width())
-                .selected_text(name)
-                .show_ui(ui, |ui| {
-                    for (key, label) in themes {
-                        ui.selectable_value(&mut self.settings.theme, key, label);
-                    }
-                });
-            if previous != self.settings.theme {
-                self.save_settings();
-                apply_theme_to_ctx(ui.ctx(), self.settings.theme);
+        ui.columns(3, |cols| {
+            for (i, label) in ["Общие", "Сеть", "Данные"].iter().enumerate() {
+                let chosen = self.features.section == i as u8;
+                let btn = egui::Button::new(title(*label, 14.).color(if chosen {
+                    c.accent
+                } else {
+                    c.text_secondary
+                }))
+                .fill(if chosen {
+                    c.accent.gamma_multiply(0.1)
+                } else {
+                    c.surface
+                })
+                .stroke(Stroke::new(
+                    1.0_f32,
+                    if chosen { c.accent } else { c.border },
+                ));
+                if cols[i]
+                    .add_sized([cols[i].available_width(), 38.], btn)
+                    .clicked()
+                {
+                    self.features.section = i as u8;
+                }
             }
         });
+        if self.features.section == 0 {
+            if row(ui, c, Icon::Link, "Подписки", "Ссылки и список серверов").clicked()
+            {
+                self.current_screen = ViewScreen::Subscription;
+            }
+            panel(c, 16.).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(title("Тема оформления", 16.));
+                let themes = [
+                    (AppTheme::Nordic, "EROID Lime"),
+                    (AppTheme::Void, "Void OLED"),
+                    (AppTheme::Cyberpunk, "Cyberpunk Neon"),
+                    (AppTheme::Emerald, "Emerald Mint"),
+                    (AppTheme::TokyoNight, "Tokyo Night"),
+                ];
+                let previous = self.settings.theme;
+                let name = themes.iter().find(|(key, _)| *key == previous).unwrap().1;
+                egui::ComboBox::from_id_source("theme")
+                    .width(ui.available_width())
+                    .selected_text(name)
+                    .show_ui(ui, |ui| {
+                        for (key, label) in themes {
+                            ui.selectable_value(&mut self.settings.theme, key, label);
+                        }
+                    });
+                if previous != self.settings.theme {
+                    self.save_settings();
+                    apply_theme_to_ctx(ui.ctx(), self.settings.theme);
+                }
+            });
+        }
         self.extra_settings(ui, c);
         self.extras(ui, c);
-        if self.desktop.settings(ui, c, &mut self.settings) {
+        if self.features.section == 0 && self.desktop.settings(ui, c, &mut self.settings) {
             self.save_settings();
         }
-        self.transfer_panel(ui, c);
-        panel(c, 18.).show(ui, |ui| {
+        if self.features.section == 2 {
+            self.transfer_panel(ui, c);
+            panel(c, 18.).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(title("Конфиденциальность",16.));
             ui.label("Клиент не читает идентификаторы Windows. HWID можно указать отдельно в карточке HTTPS-подписки. В экспорт он не входит.");
         });
-        panel(c, 18.).show(ui, |ui| {
+        } else if self.features.section == 1 {
+            panel(c, 18.).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(title("Параметры сети", 16.));
             ui.label("DNS через VPN. Для 8.8.8.8, 8.8.4.4, 1.1.1.1 и 1.0.0.1 используется HTTPS. Другие адреса используют UDP внутри туннеля.");
@@ -686,27 +718,28 @@ impl VpnApp {
                 }
             });
         });
-        if row(
-            ui,
-            c,
-            Icon::Route,
-            "Что идёт через VPN",
-            &self.settings.core_config.traffic.summary(),
-        )
-        .clicked()
-        {
-            self.open_traffic();
-        }
-        if row(
-            ui,
-            c,
-            Icon::Shield,
-            "Маршрутизация и защита",
-            "Режим TUN или прокси и исключения",
-        )
-        .clicked()
-        {
-            self.current_screen = ViewScreen::Protection;
+            if row(
+                ui,
+                c,
+                Icon::Route,
+                "Что идёт через VPN",
+                &self.settings.core_config.traffic.summary(),
+            )
+            .clicked()
+            {
+                self.open_traffic();
+            }
+            if row(
+                ui,
+                c,
+                Icon::Shield,
+                "Маршрутизация и защита",
+                "GeoSite, GeoIP, блокировка и DNS",
+            )
+            .clicked()
+            {
+                self.current_screen = ViewScreen::Protection;
+            }
         }
         if row(ui, c, Icon::Pulse, "Журнал", "События подключения").clicked()
         {
@@ -970,18 +1003,31 @@ mod navigation_tests {
         };
         for (x, page) in [
             (150., ViewScreen::Servers),
-            (250., ViewScreen::Traffic),
+            (250., ViewScreen::Protection),
             (350., ViewScreen::Settings),
             (50., ViewScreen::Main),
         ] {
             click(&mut app, x, 750.);
             assert!(app.current_screen == page, "nav x={x}");
         }
-        // The power button on a clean install leads to subscription setup.
+        // The power button on a fresh install leads to subscription setup.
         click(&mut app, 200., 166.);
         assert!(app.current_screen == ViewScreen::Subscription);
         click(&mut app, 50., 750.);
         click(&mut app, 373., 28.);
         assert!(app.current_screen == ViewScreen::Subscription);
+        let mut settings = AppSettings::default();
+        settings.nodes = vec![
+            crate::parser::parse_vless("vless://test@demo.example?security=tls").unwrap(),
+            crate::protocols::link("hy2://private-marker@demo.example").unwrap(),
+        ];
+        let t = &mut settings.core_config.traffic;
+        t.mode = TrafficMode::Apps;
+        t.apps = vec!["demo.exe".into()];
+        t.assigned
+            .insert("demo.exe".into(), settings.nodes[1].key());
+        app.settings = settings;
+        let preview = app.config_text().unwrap();
+        assert!(!preview.contains("private-marker") && preview.contains("app-0"));
     }
 }
