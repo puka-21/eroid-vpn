@@ -225,8 +225,9 @@ class MainActivity : ComponentActivity() {
 
         fun save(updated: AppSettings) {
             settings = updated
+            val app = applicationContext
             prefs.enqueue(updated) {
-                toast(tr("Не удалось сохранить настройки в защищённом хранилище"))
+                Toast.makeText(app, tr("Не удалось сохранить настройки в защищённом хранилище"), Toast.LENGTH_SHORT).show()
             }
         }
 

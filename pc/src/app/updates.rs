@@ -80,9 +80,11 @@ fn stable_version(info: &serde_json::Value) -> Result<&str, String> {
         || numbers.iter().any(|&n| n > 99999)
         || info["tag"] != format!("v{v}")
         || info["repository"] != "https://github.com/puka-21/eroid-vpn"
-        || !info["commit"]
-            .as_str()
-            .is_some_and(|s| s.len() == 40 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+        || !info["commit"].as_str().is_some_and(|s| {
+            s.len() == 40
+                && s.bytes()
+                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+        })
     {
         return Err(tr("Неверная версия").into());
     }
@@ -227,6 +229,7 @@ mod tests {
             ("version", "02.0.0"),
             ("repository", "other"),
             ("commit", "short"),
+            ("commit", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
         ] {
             let mut bad = info.clone();
             bad[field] = invalid.into();

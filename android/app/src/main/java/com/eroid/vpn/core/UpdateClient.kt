@@ -40,7 +40,7 @@ internal object ReleaseSignature {
                 else number <= version("1.8.1"))
         require(info["tag"].asString == "v$v")
         require(info["repository"].asString == "https://github.com/puka-21/eroid-vpn")
-        require(info["commit"].asString.matches(Regex("[a-fA-F0-9]{40}")))
+        require(info["commit"].asString.matches(Regex("[a-f0-9]{40}")))
         return v
     }
     fun sha(input:InputStream):String {

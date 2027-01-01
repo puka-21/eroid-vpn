@@ -1,5 +1,8 @@
 use crate::i18n::tr;
-use std::path::PathBuf;
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
 
 const SING_BOX_GZ: &[u8] = include_bytes!("../bin/sing-box.exe.gz");
 const WINTUN_GZ: &[u8] = include_bytes!("../bin/wintun.dll.gz");
@@ -48,12 +51,88 @@ fn core_root() -> Result<PathBuf, String> {
     }
 }
 
-// Never execute a cached executable or DLL from a previous run.
-pub fn extract_core() -> Result<tempfile::TempDir, String> {
+const LEASE: &str = ".eroid-session-v1";
+const FILES: [&str; 3] = ["sing-box.exe", "wintun.dll", "libcronet.dll"];
+
+// The exclusive handle is released before TempDir, even during unwinding.
+// After a crash Windows releases it, allowing the next run to reclaim the files.
+pub struct CoreDir {
+    _lease: File,
+    dir: tempfile::TempDir,
+}
+impl CoreDir {
+    pub fn path(&self) -> &Path {
+        self.dir.path()
+    }
+}
+
+fn plain(path: &Path, directory: bool) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| {
+        m.file_attributes() & 0x400 == 0 && // FILE_ATTRIBUTE_REPARSE_POINT
+        if directory { m.is_dir() } else { m.is_file() }
+    })
+}
+
+fn reclaim(path: &Path) -> io::Result<()> {
+    let marker = path.join(LEASE);
+    if !plain(path, true) || !plain(&marker, false) {
+        return Ok(());
+    }
+    let lease = OpenOptions::new().read(true).share_mode(0).open(&marker)?;
+    // Never recurse, follow junctions, or remove unexpected files.
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if !plain(&entry.path(), false) || (name != LEASE && !FILES.iter().any(|s| name == *s)) {
+            return Ok(());
+        }
+    }
+    for file in FILES {
+        match fs::remove_file(path.join(file)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    drop(lease);
+    fs::remove_file(marker)?;
+    fs::remove_dir(path)
+}
+
+fn session(base: &Path) -> io::Result<CoreDir> {
+    let mut root = base.to_owned();
+    for component in ["EROID VPN", "runtime-v1"] {
+        root.push(component);
+        match fs::create_dir(&root) {
+            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+            _ => {}
+        }
+        if !plain(&root, true) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+    }
+    for entry in fs::read_dir(&root)?.flatten() {
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("eroid-core-")
+        {
+            let _ = reclaim(&entry.path());
+        }
+    }
     let dir = tempfile::Builder::new()
         .prefix("eroid-core-")
-        .tempdir_in(core_root()?)
-        .map_err(|_| tr("Не удалось создать рабочий каталог ядра"))?;
+        .tempdir_in(root)?;
+    let lease = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .open(dir.path().join(LEASE))?;
+    Ok(CoreDir { _lease: lease, dir })
+}
+
+// Never execute a cached executable or DLL from a previous run.
+pub fn extract_core() -> Result<CoreDir, String> {
+    let dir = session(&core_root()?).map_err(|_| tr("Не удалось создать рабочий каталог ядра"))?;
     for (name, data) in [
         ("sing-box.exe", SING_BOX_GZ),
         ("wintun.dll", WINTUN_GZ),
@@ -65,4 +144,31 @@ pub fn extract_core() -> Result<tempfile::TempDir, String> {
             .map_err(|_| tr("Ошибка распаковки встроенного ядра"))?;
     }
     Ok(dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reclaims_only_abandoned_owned_sessions() {
+        let base = tempfile::tempdir().unwrap();
+        let live = session(base.path()).unwrap();
+        let root = live.path().parent().unwrap();
+        let orphan = root.join("eroid-core-abandoned");
+        let unknown = root.join("eroid-core-other");
+        for path in [&orphan, &unknown, live.path()] {
+            fs::create_dir_all(path).unwrap();
+            fs::write(path.join(FILES[0]), b"test").unwrap();
+        }
+        fs::write(orphan.join(LEASE), b"").unwrap();
+        let _second = session(base.path()).unwrap();
+        assert!(!orphan.exists());
+        assert!(live.path().join(FILES[0]).exists());
+        assert!(unknown.join(FILES[0]).exists());
+        fs::write(unknown.join(LEASE), b"").unwrap();
+        fs::write(unknown.join("unrelated"), b"keep").unwrap();
+        let _third = session(base.path()).unwrap();
+        assert!(unknown.join("unrelated").exists());
+        assert!(unknown.join(FILES[0]).exists());
+    }
 }

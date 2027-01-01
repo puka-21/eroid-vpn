@@ -49,7 +49,7 @@ class ReleaseTest {
         assertEquals("2.0.0",ReleaseSignature.stableVersion(info))
         for ((key, value) in listOf("version" to "2.0.0-rc.1", "version" to "2.0.0+build",
             "version" to "02.0.0", "tag" to "v2.0.0-rc.1", "channel" to "rc", "channel" to "test",
-            "repository" to "other", "commit" to "short")) {
+            "repository" to "other", "commit" to "short", "commit" to "A".repeat(40))) {
             val bad = info.deepCopy().apply { addProperty(key, value) }
             assertTrue(runCatching { ReleaseSignature.stableVersion(bad) }.isFailure)
         }

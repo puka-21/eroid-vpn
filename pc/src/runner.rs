@@ -68,7 +68,7 @@ pub fn restart_as_admin() {
 struct Engine {
     child: Child,
     _proxy: Option<ProxyGuard>,
-    _directory: std::sync::Arc<tempfile::TempDir>,
+    _directory: std::sync::Arc<crate::embed::CoreDir>,
 }
 
 impl Drop for Engine {
@@ -81,7 +81,7 @@ impl Drop for Engine {
 // Pass the configuration through an anonymous pipe. Neither the command
 // line nor a runtime file contains credentials.
 fn spawn(
-    dir: &tempfile::TempDir,
+    dir: &crate::embed::CoreDir,
     action: &str,
     config: &serde_json::Value,
 ) -> Result<Child, String> {

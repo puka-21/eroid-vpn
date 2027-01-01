@@ -106,7 +106,7 @@ impl Probe {
 // Each test still uses a separate process, random port and random credentials.
 #[derive(Default)]
 pub struct Batch {
-    directory: std::sync::OnceLock<Result<std::sync::Arc<tempfile::TempDir>, String>>,
+    directory: std::sync::OnceLock<Result<std::sync::Arc<crate::embed::CoreDir>, String>>,
     // Only this batch's temporary processes are registered.
     active: std::sync::Mutex<Workers>,
 }
@@ -136,7 +136,7 @@ impl Batch {
         active.engines.push(std::sync::Arc::downgrade(&engine));
         Some(engine)
     }
-    fn directory(&self) -> Result<std::sync::Arc<tempfile::TempDir>, String> {
+    fn directory(&self) -> Result<std::sync::Arc<crate::embed::CoreDir>, String> {
         self.directory
             .get_or_init(|| crate::embed::extract_core().map(std::sync::Arc::new))
             .clone()
