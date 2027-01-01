@@ -69,6 +69,25 @@ fn version(v: &str) -> Result<[u32; 3], String> {
     }
     Ok(result)
 }
+fn stable_version(info: &serde_json::Value) -> Result<&str, String> {
+    let v = info["version"].as_str().ok_or(tr("Нет версии"))?;
+    let numbers = version(v)?;
+    let channel_ok = match info.get("channel") {
+        None => numbers <= [1, 8, 1], // Signed legacy manifests.
+        Some(c) => c == "stable",
+    };
+    if !channel_ok
+        || numbers.iter().any(|&n| n > 99999)
+        || info["tag"] != format!("v{v}")
+        || info["repository"] != "https://github.com/puka-21/eroid-vpn"
+        || !info["commit"]
+            .as_str()
+            .is_some_and(|s| s.len() == 40 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+    {
+        return Err(tr("Неверная версия").into());
+    }
+    Ok(v)
+}
 struct Package {
     version: String,
     bytes: Vec<u8>,
@@ -81,7 +100,7 @@ fn check() -> Result<Option<Package>, String> {
     }
     let info: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|_| tr("Ошибка чтения сборки"))?;
-    let v = info["version"].as_str().ok_or(tr("Нет версии"))?;
+    let v = stable_version(&info)?;
     if version(v)? <= version(env!("CARGO_PKG_VERSION"))? {
         return Ok(None);
     }
@@ -195,12 +214,39 @@ mod tests {
         assert!(!verify(b"{}", b"not a signature"));
     }
     #[test]
+    fn stable_update_requires_matching_signed_metadata() {
+        let mut info = serde_json::json!({"version":"2.0.0", "tag":"v2.0.0", "channel":"stable",
+            "repository":"https://github.com/puka-21/eroid-vpn","commit":"a".repeat(40)});
+        assert_eq!(stable_version(&info).unwrap(), "2.0.0");
+        for (field, invalid) in [
+            ("tag", "v2.0.0-rc.1"),
+            ("channel", "rc"),
+            ("channel", "test"),
+            ("version", "2.0.0-rc.1"),
+            ("version", "2.0.0+build"),
+            ("version", "02.0.0"),
+            ("repository", "other"),
+            ("commit", "short"),
+        ] {
+            let mut bad = info.clone();
+            bad[field] = invalid.into();
+            assert!(stable_version(&bad).is_err());
+        }
+        info.as_object_mut().unwrap().remove("channel");
+        assert!(stable_version(&info).is_err());
+        info["version"] = "1.8.1".into();
+        info["tag"] = "v1.8.1".into();
+        assert_eq!(stable_version(&info).unwrap(), "1.8.1");
+    }
+    #[test]
     fn signed_fixture_if_supplied() {
         if let Ok(folder) = std::env::var("EROID_TEST_RELEASE") {
             let base = PathBuf::from(folder);
             let mut data = std::fs::read(base.join("BUILD-INFO.json")).unwrap();
             let sig = std::fs::read(base.join("BUILD-INFO.p7s")).unwrap();
             assert!(verify(&data, &sig));
+            let info = serde_json::from_slice(&data).unwrap();
+            assert!(stable_version(&info).is_ok());
             data.push(b' ');
             assert!(!verify(&data, &sig));
         }

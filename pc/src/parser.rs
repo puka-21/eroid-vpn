@@ -26,6 +26,14 @@ pub fn safe_b64decode(input: &str) -> Option<String> {
     None
 }
 
+// VPN links encode URI data, not form submissions. Literal '+' belongs to the key or path.
+fn query_params(url: &Url) -> HashMap<String, String> {
+    let raw = url.query().unwrap_or_default().replace('+', "%2B");
+    url::form_urlencoded::parse(raw.as_bytes())
+        .into_owned()
+        .collect()
+}
+
 pub fn parse_vless(raw: &str) -> Option<Node> {
     let parsed = Url::parse(raw).ok()?;
     if parsed.scheme() != "vless" {
@@ -45,7 +53,7 @@ pub fn parse_vless(raw: &str) -> Option<Node> {
         return None;
     }
 
-    let params: HashMap<String, String> = parsed.query_pairs().into_owned().collect();
+    let params = query_params(&parsed);
     let sec = params
         .get("security")
         .map(|s| s.as_str())
@@ -159,7 +167,7 @@ pub fn parse_trojan(raw: &str) -> Option<Node> {
         return None;
     }
 
-    let params: HashMap<String, String> = parsed.query_pairs().into_owned().collect();
+    let params = query_params(&parsed);
     let sni = params
         .get("sni")
         .or_else(|| params.get("peer"))
@@ -200,7 +208,7 @@ pub fn parse_wireguard_or_awg(raw: &str) -> Option<Node> {
         return None;
     }
 
-    let private_key = parsed.username().to_string();
+    let private_key = urlencoding_decode(parsed.username());
     let host = parsed.host_str()?.to_string();
     let port = parsed.port().unwrap_or(51820);
     let tag = parsed
@@ -212,7 +220,7 @@ pub fn parse_wireguard_or_awg(raw: &str) -> Option<Node> {
         return None;
     }
 
-    let params: HashMap<String, String> = parsed.query_pairs().into_owned().collect();
+    let params = query_params(&parsed);
     let public_key = params
         .get("publickey")
         .or_else(|| params.get("peer_public_key"))
@@ -403,6 +411,15 @@ fn parse_subscription(input: &str, hwid: &str) -> Result<SubscriptionResult, Str
         input.to_string()
     };
 
+    parse_body(content, quota, announce, max_devices_reached)
+}
+
+fn parse_body(
+    content: String,
+    quota: Option<crate::types::Quota>,
+    announce: Option<String>,
+    mut max_devices_reached: bool,
+) -> Result<SubscriptionResult, String> {
     let mut nodes = Vec::new();
 
     // 0. Try a JSON subscription with outbound definitions
@@ -417,7 +434,7 @@ fn parse_subscription(input: &str, hwid: &str) -> Result<SubscriptionResult, Str
                 quota,
                 nodes: json_nodes,
                 announce,
-                max_devices_reached: false,
+                max_devices_reached,
             });
         }
     }
@@ -774,6 +791,22 @@ pub fn parse_remnawave_json(content: &str) -> Vec<Node> {
 #[cfg(test)]
 mod privacy_tests {
     use super::*;
+    #[test]
+    fn uri_query_values_are_not_form_fields() {
+        let n = parse_wireguard_or_awg("wg://key@example.org?publickey=a+b%2Bc%20d%252B=&psk=+")
+            .unwrap();
+        assert_eq!(n.config["peers"][0]["public_key"], "a+b+c d%2B=");
+        assert_eq!(n.config["peers"][0]["pre_shared_key"], "+");
+    }
+    #[test]
+    fn json_preserves_device_limit_header() {
+        let body =
+            r#"{"type":"hysteria2","server":"example.org","server_port":443,"password":"demo"}"#;
+        for flag in [true, false] {
+            let result = parse_body(body.to_owned(), None, None, flag).unwrap();
+            assert_eq!(result.max_devices_reached, flag);
+        }
+    }
     #[test]
     fn provider_receives_only_explicit_id() {
         let req = subscription_request("https://example.org/demo", "").unwrap();

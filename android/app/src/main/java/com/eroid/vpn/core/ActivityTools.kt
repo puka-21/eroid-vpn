@@ -12,6 +12,9 @@ import com.eroid.vpn.R
 import com.eroid.vpn.model.*
 import kotlinx.coroutines.*
 
+internal fun expiryKey(url: String, expires: Long): String =
+    ReleaseSignature.sha(url.byteInputStream()) + "-" + expires
+
 object TrafficHistory {
     private fun prefs(context: Context) = context.getSharedPreferences("volume",0)
     private fun today() = System.currentTimeMillis() / 86400000L
@@ -78,14 +81,14 @@ class ExpiryJob : JobService() {
             settings.subscriptions.forEachIndexed { index, p ->
                 val expiry = p.usage?.expires ?: return@forEachIndexed
                 val days = reminderDay(expiry - System.currentTimeMillis()/1000) ?: return@forEachIndexed
-                val key = "$index-$expiry"
+                val key = expiryKey(p.url, expiry)
                 val previous = store.getInt(key,Int.MAX_VALUE)
                 if (days < previous) {
                     val text = if (days==0) tr("Срок истёк") else tr("До окончания не более {0} дн.", days)
                     val message = NotificationCompat.Builder(context,"expiry")
                         .setSmallIcon(R.drawable.ic_vpn).setContentTitle(tr("EROID VPN · Подписка №{0}", index+1))
                         .setContentText(text).setContentIntent(intent).setAutoCancel(true).build()
-                    manager.notify("subscription",index,message)
+                    manager.notify(key, JOB, message)
                 }
                 edit.putInt(key,minOf(days,previous))
             }

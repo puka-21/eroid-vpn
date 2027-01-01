@@ -4,6 +4,7 @@ import com.eroid.vpn.model.*
 import com.google.gson.*
 import okio.ByteString.Companion.decodeBase64
 import java.net.URLDecoder
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.yaml.snakeyaml.LoaderOptions
 import org.yaml.snakeyaml.Yaml
 import org.yaml.snakeyaml.constructor.SafeConstructor
@@ -127,7 +128,8 @@ object Protocols {
         }
         host=host.removeSurrounding("[","]")
         require(host.length in 1..253 && host!="0.0.0.0" && host.matches(Regex("[A-Za-z0-9.:_-]+")))
-        if(':' in host) require(java.net.InetAddress.getByName(host) is java.net.Inet6Address)
+        // Parse a bracketed literal locally. Importing profiles must not resolve hosts.
+        if (':' in host) require("https://[$host]/".toHttpUrlOrNull()?.host?.contains(':') == true)
         val many=field("server_ports")?.takeIf{it.isJsonArray}?.asJsonArray?.joinToString(","){it.asString} ?: get("server_ports|ports|mport")
         val ranges=(many ?: portText).split(',').map {
             val pair=it.replace('-',':')

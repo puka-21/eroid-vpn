@@ -1,0 +1,49 @@
+{
+  "version": "1.8.1",
+  "tag": "v1.8.1",
+  "commit": "8f12a850696459e5876fa71d4a7e3389e3ec343c",
+  "repository": "https://github.com/puka-21/eroid-vpn",
+  "sha256": {
+    "EROID-VPN-1.8.1.exe": "052d70c646f408d32ff3258d445cb1f2a1d53b2db605ccbf4a9575c5662d368f",
+    "EROID-VPN-1.8.1-arm.apk": "289eb55bccf84ac5a661ea4ffa04125549f5bcaab35af5e637503cfcde9c7308",
+    "EROID-VPN-1.8.1.apk": "580a17dce56e5c5d99094513c1ba2865842e2a4654a9a53ff390ee376ad6b24c",
+    "SHA256SUMS.txt": "c676f6eb31a5c9d7da162ebff0baa9a88731201fb50c11ec8dc7e3155b47a18a"
+  },
+  "inputs": {
+    "pc/bin/sing-box.exe.gz": "94afbf751bd473e53ac9270350bb38799712737eb99872e8ac74473da7de2331",
+    "pc/bin/libcronet.dll.gz": "af6a667fbfa368e14c67259a7cd448ab54a032b922851dc65490ca1d3641c188",
+    "pc/bin/wintun.dll.gz": "4ca7a4aaa7b0537a669f246eec079915bfb2b449238917cca32d7ff7edf18017",
+    "android/app/libs/libbox.aar": "e5cfd79364316150acd5c9ddbb5d6d8c749f1ce4a590f9a3eaa408f949b8fd7b"
+  },
+  "windows": {
+    "rust": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+    "cargo": "cargo 1.99.1 (5f94df478 2026-08-27)",
+    "target": "x86_64-pc-windows-msvc",
+    "command": "cargo build --release --locked --offline",
+    "core": "sing-box 1.14.4",
+    "signing": "Authenticode SHA-256, self-signed, no timestamp",
+    "certificateSha256": "42E232642B036DBDBB13CAEEF207E882441F7C3FB9C843AE409834DB9F3405A1"
+  },
+  "android": {
+    "applicationId": "com.eroid.vpn.release",
+    "versionCode": 10,
+    "minSdk": 24,
+    "targetSdk": 35,
+    "compileSdk": 35,
+    "jdk": "JetBrains Runtime 21.0.11",
+    "gradle": "8.9",
+    "agp": "8.7.2",
+    "kotlin": "2.0.21",
+    "task": ":app:assembleRelease",
+    "armOnly": "true for -arm.apk (armeabi-v7a, arm64-v8a), false for universal (adds x86, x86_64)",
+    "signing": "apksigner, v2 and v3 verified",
+    "certificateSha256": "559E06588AD30B008453989076AE6FB2E2667F0890A71934C1B1F87D1915E8D0"
+  },
+  "checks": [
+    "Windows: 35 unit and 4 integration tests passed. 2 opt-in tests skipped. English UI previews at 324 and 400 logical pixels. Verified tray panel open and close with the signed EXE.",
+    "Android: 27 unit tests passed. Debug lint reported 0 errors and 11 warnings. Both APKs passed apksigner v2/v3 and zipalign -P 16 checks.",
+    "Localization: validated all 626 catalog entries and substitution tokens and checked the embedded dictionary in the EXE and both APKs.",
+    "Android emulator: upgraded signed universal APK from 1.8.0, used local test servers and switched from English to Russian during an active VPN session. Notification actions updated, the same TUN remained active, and stopping removed the service and tunnel. No physical handset tested."
+  ],
+  "manifestSignature": "BUILD-INFO.p7s detached CMS SHA-256 and BUILD-INFO.sig SHA256withRSA (PKCS1 v1.5) with pinned Windows signing certificate"
+}

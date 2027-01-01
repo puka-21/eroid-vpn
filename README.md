@@ -1,5 +1,7 @@
 # EROID VPN
 
+[Регламент разработки](AGENTS.md) · [Процесс выпуска](docs/RELEASE_PROCESS.md) · [Тестирование](docs/TESTING.md) · [Разбор QA 1.8.1](docs/QA_1.8.1.md)
+
 [English](#english-quick-start) · [Скачать для Windows и Android](https://github.com/puka-21/eroid-vpn/releases/latest) · [Безопасность и данные](SECURITY.md) · [Сборка и проверка файлов](BUILD.md)
 
 EROID работает с вашей подпиской или ссылкой на сервер. Общих учётных данных в клиенте нет.

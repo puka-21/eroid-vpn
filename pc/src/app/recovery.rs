@@ -161,7 +161,20 @@ impl VpnApp {
             return;
         }
         if rec.restart {
-            let plan = &rec.plans[rec.index];
+            let plan = &mut rec.plans[rec.index];
+            // Recreate check-in for every attempt. A stale port can be taken
+            // while the network is down or the previous process is exiting.
+            let fresh = match Probe::new().and_then(|probe| {
+                probe.renew(&mut plan.config)?;
+                Ok(probe)
+            }) {
+                Ok(p) => p,
+                Err(e) => {
+                    self.error_banner = Some(e);
+                    rec.retry(now, false);
+                    return;
+                }
+            };
             match self.runner.start(
                 &plan.config,
                 rec.mode,
@@ -172,6 +185,8 @@ impl VpnApp {
                 Ok(()) => {
                     self.session
                         .begin(rec.mode, plan.name.clone(), plan.key.clone());
+                    self.features.probe = Some(fresh.clone());
+                    rec.probe = fresh;
                     self.traffic.active = Some(rec.traffic.clone());
                     self.error_banner = None;
                     let _ = self.log_tx.send(
@@ -256,9 +271,10 @@ impl Bench {
                     let (tx,rx)=channel();self.rx=Some(rx);
                     self.cancel=Default::default();
                     let cancel=self.cancel.clone();let dns=s.dns.clone();
+                    let batch = probe::Batch::default();
                     thread::spawn(move||for node in nodes{
                         if cancel.load(Ordering::Relaxed){break;}
-                        if tx.send((node.key(),probe::measure(&node,&dns))).is_err(){break;}
+                        if tx.send((node.key(),batch.measure(&node,&dns))).is_err(){break;}
                     });
                 }
             }

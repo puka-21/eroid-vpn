@@ -3,8 +3,12 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$Directory,
-    [ValidateSet('EROID-VPN-1.8.1.exe','EROID-VPN-1.8.1-arm.apk','EROID-VPN-1.8.1.apk','SHA256SUMS.txt')]
-    [string]$Artifact
+    [string]$Artifact,
+    [ValidatePattern('^[0-9a-f]{40}\z')]
+    [string]$ExpectedCommit,
+    [string]$ExpectedVersion,
+    [ValidateSet('stable','rc')]
+    [string]$Channel = 'stable'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -34,11 +38,24 @@ if (Test-Path -LiteralPath $mobileSignature) {
     } finally { $rsa.Dispose() }
 } elseif (-not $Artifact) { throw 'Missing BUILD-INFO.sig' }
 $info = [Text.Encoding]::UTF8.GetString($content) | ConvertFrom-Json
-if ($info.version -ne '1.8.1' -or $info.commit -notmatch '^[a-f0-9]{40}$') {
-    throw 'Invalid release metadata'
+$v = $info.version
+$component = '(?:0|[1-9][0-9]{0,4})'
+$pattern = "^$component\.$component\.$component"
+if ($Channel -ceq 'rc') { $pattern += '-rc\.[1-9][0-9]*' }
+$declared = if ($info.PSObject.Properties['channel']) { $info.channel }
+            elseif ($v -ceq '1.8.1') { 'stable' } else { '' }
+if ($v -cnotmatch ($pattern + '\z') -or $declared -cne $Channel -or $info.tag -cne "v$v" -or
+    $info.repository -cne 'https://github.com/puka-21/eroid-vpn' -or
+    $info.commit -cnotmatch '^[a-f0-9]{40}\z' -or
+    ($ExpectedVersion -and $v -cne $ExpectedVersion) -or
+    ($ExpectedCommit -and $info.commit -ne $ExpectedCommit)) {
+    throw 'Unexpected release version, channel, repository or commit'
 }
-$names = @('EROID-VPN-1.8.1.exe','EROID-VPN-1.8.1-arm.apk','EROID-VPN-1.8.1.apk','SHA256SUMS.txt')
-if ($Artifact) { $names = @($Artifact) }
+$names = @("EROID-VPN-$v.exe","EROID-VPN-$v-arm.apk","EROID-VPN-$v.apk",'SHA256SUMS.txt')
+if ($Artifact) {
+    if ($Artifact -cnotin $names) { throw 'Unexpected artifact name' }
+    $names = @($Artifact)
+}
 foreach ($name in $names) {
     $file = Join-Path $directoryPath $name
     if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash -ne $info.sha256.$name) {

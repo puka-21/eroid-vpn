@@ -54,6 +54,7 @@ pub struct VpnApp {
     log_rx: Receiver<String>,
 
     ping_rx: Receiver<(String, Option<i64>)>,
+    ping_batch: std::sync::Weak<crate::runner::probe::Batch>,
 
     subs: subscriptions::Manager,
     traffic: traffic::Editor,
@@ -138,6 +139,7 @@ impl VpnApp {
             log_tx,
             log_rx,
             ping_rx,
+            ping_batch: Default::default(),
             subs: subscriptions::Manager::default(),
             traffic: traffic::Editor::default(),
             current_screen: ViewScreen::Main,
@@ -240,14 +242,19 @@ impl VpnApp {
         let dns = self.settings.dns.clone();
         let workers = nodes.len().min(2);
         let queue = std::sync::Mutex::new(nodes.into_iter());
+        let batch = std::sync::Arc::new(crate::runner::probe::Batch::default());
+        self.ping_batch = std::sync::Arc::downgrade(&batch);
         thread::spawn(move || {
             thread::scope(|s| {
                 for _ in 0..workers {
                     s.spawn(|| loop {
+                        if batch.cancelled() {
+                            break;
+                        }
                         let Some(n) = queue.lock().unwrap().next() else {
                             break;
                         };
-                        let lat = crate::runner::probe::latency(&n, &dns);
+                        let lat = batch.latency(&n, &dns);
                         if tx.send((n.key(), lat)).is_err() {
                             break;
                         }
@@ -444,7 +451,11 @@ impl VpnApp {
             ui.horizontal_wrapped(|ui|{
                 if self.pings_left>0{
                     ui.spinner();ui.label(crate::i18n::message("Осталось · {0}",&[format!("{}", self.pings_left)]));
-                    if ui.button(tr("Остановить")).clicked(){self.ping_rx=channel().1;self.pings_left=0;}
+                    if ui.button(tr("Остановить")).clicked(){
+                        if let Some(batch) = self.ping_batch.upgrade() { batch.cancel(); }
+                        self.ping_rx=channel().1;
+                        self.pings_left=0;
+                    }
                 }else{
                     let ready=!self.subs.busy()&&!self.bench.busy()&&self.features.auto.is_none()&&!self.runner.blocked()&&!self.recovery.as_ref().is_some_and(|r|r.recovering());
                     if ui.add_enabled(ready,egui::Button::new(if running{tr("Текущий сервер")}else{tr("Выбранный")})).clicked(){self.start_ping(false);}

@@ -1,0 +1,55 @@
+name: Client QA
+on:
+  push:
+    branches: [main, develop, 'release/**', 'fix/**', 'feature/**']
+  pull_request:
+    branches: [main, develop, 'release/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          lfs: true
+          persist-credentials: false
+      - name: Check embedded inputs and signed release fixture
+        shell: pwsh
+        run: |
+          ./tools/Test-BuildInputs.ps1
+          ./tools/Test-ReleasePolicy.ps1
+          $signed = (Resolve-Path tests/fixtures/v1.8.1).Path
+          "EROID_TEST_RELEASE=$signed" >> $env:GITHUB_ENV
+          "EROID_TEST_SIGNED_DIR=$signed" >> $env:GITHUB_ENV
+      - name: Format, check locked dependencies, test and build Windows
+        working-directory: pc
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo fmt --all -- --check
+          cargo metadata --filter-platform x86_64-pc-windows-msvc --format-version 1 --locked > $null
+          cargo test --locked --no-fail-fast
+          cargo build --release --locked
+          Get-FileHash target/release/eroid-vpn.exe -Algorithm SHA256 | Format-List
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Android dependencies, tests, lint and APKs
+        working-directory: android
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $wrapper = @('-classpath','gradle/wrapper/gradle-wrapper.jar','org.gradle.wrapper.GradleWrapperMain')
+          java @wrapper :app:dependencies --configuration debugRuntimeClasspath
+          java @wrapper :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+          Get-FileHash app/build/outputs/apk/debug/app-debug.apk -Algorithm SHA256 | Format-List
+          foreach ($arm in 'true','false') {
+            java @wrapper "-ParmOnly=$arm" :app:assembleRelease
+            Get-FileHash app/build/outputs/apk/release/app-release-unsigned.apk -Algorithm SHA256 | Format-List
+          }

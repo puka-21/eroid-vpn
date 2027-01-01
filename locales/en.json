@@ -241,6 +241,7 @@
   "Не удалось создать VPN интерфейс": "Could not create VPN interface",
   "Не удалось создать рабочий каталог ядра": "Could not create the core working directory",
   "Не удалось сохранить зашифрованные настройки Windows": "Could not save encrypted Windows settings",
+  "Не удалось прочитать защищённые настройки. Запись заблокирована. Разблокируйте устройство и откройте приложение снова.": "Could not read secure settings. Saving is disabled. Unlock your device and reopen the app.",
   "Не удалось сохранить настройки в защищённом хранилище": "Could not save settings to secure storage",
   "Не удалось сохранить параметры системного прокси": "Could not save system proxy settings",
   "Не удалось сохранить файл настроек": "Could not save settings file",

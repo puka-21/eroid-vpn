@@ -43,6 +43,22 @@ class ReleaseTest {
         assertEquals(1,ingress["users"].asJsonArray.size())
         assertEquals("proxy",cfg["route"].asJsonObject["rules"].asJsonArray[0].asJsonObject["outbound"].asString)
     }
+    @Test fun onlyStableManifestsWithMatchingTagsAreAccepted() {
+        val info = JsonParser.parseString("""{"version":"2.0.0","tag":"v2.0.0","channel":"stable",
+            "repository":"https://github.com/puka-21/eroid-vpn","commit":"${"a".repeat(40)}"}""").asJsonObject
+        assertEquals("2.0.0",ReleaseSignature.stableVersion(info))
+        for ((key, value) in listOf("version" to "2.0.0-rc.1", "version" to "2.0.0+build",
+            "version" to "02.0.0", "tag" to "v2.0.0-rc.1", "channel" to "rc", "channel" to "test",
+            "repository" to "other", "commit" to "short")) {
+            val bad = info.deepCopy().apply { addProperty(key, value) }
+            assertTrue(runCatching { ReleaseSignature.stableVersion(bad) }.isFailure)
+        }
+        info.remove("channel")
+        assertTrue(runCatching { ReleaseSignature.stableVersion(info) }.isFailure)
+        info.addProperty("version","1.8.1")
+        info.addProperty("tag","v1.8.1")
+        assertEquals("1.8.1",ReleaseSignature.stableVersion(info))
+    }
     @Test fun updateIntegrity(){
         assertFalse(ReleaseSignature.verify("{}".toByteArray(),ByteArray(256)))
         assertTrue(ReleaseSignature.version("1.11.0")>ReleaseSignature.version("1.9.9"))
@@ -51,6 +67,7 @@ class ReleaseTest {
             val data=File(it,"BUILD-INFO.json").readBytes()
             val sig=File(it,"BUILD-INFO.sig").readBytes()
             assertTrue(ReleaseSignature.verify(data,sig))
+            ReleaseSignature.stableVersion(JsonParser.parseString(data.decodeToString()).asJsonObject)
             assertFalse(ReleaseSignature.verify(data+0,sig))
         }
     }

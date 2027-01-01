@@ -176,7 +176,22 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Client() {
-        var settings by remember { mutableStateOf(prefs.loadSettings()) }
+        val initial by produceState<AppSettings?>(null) {
+            value = kotlinx.coroutines.withContext(PreferencesManager.io) { prefs.loadSettings() }
+        }
+        val loaded = initial ?: return
+        if (!prefs.readable) {
+            EroidVpnTheme {
+                Surface(Modifier.fillMaxSize()) {
+                    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.Center) {
+                        Text(tr("Не удалось прочитать защищённые настройки. Запись заблокирована. Разблокируйте устройство и откройте приложение снова."))
+                        Button({ finish() }) { Text(tr("Закрыть")) }
+                    }
+                }
+            }
+            return
+        }
+        var settings by remember { mutableStateOf(loaded) }
         LaunchedEffect(settings.reminders,settings.subscriptions) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 ExpiryJob.schedule(applicationContext,settings.reminders)
@@ -210,7 +225,9 @@ class MainActivity : ComponentActivity() {
 
         fun save(updated: AppSettings) {
             settings = updated
-            if (!prefs.saveSettings(updated)) toast(tr("Не удалось сохранить настройки в защищённом хранилище"))
+            prefs.enqueue(updated) {
+                toast(tr("Не удалось сохранить настройки в защищённом хранилище"))
+            }
         }
 
         fun refresh(urls: List<String>) {

@@ -56,11 +56,10 @@ impl Draft {
     fn lines(&self, core: &crate::types::CoreConfig) -> Result<String, String> {
         let mut parts = vec![];
         for &i in &self.order {
-            for s in self.groups[i]
-                .lines()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
+            for (line, s) in self.groups[i].lines().map(str::trim).enumerate() {
+                if s.is_empty() {
+                    continue;
+                }
                 let raw = s.to_ascii_lowercase();
                 let target = if ["domain:", "ip:", "geosite:", "geoip:"]
                     .iter()
@@ -84,7 +83,7 @@ impl Draft {
                         "domain:{}",
                         traffic::normalize_site(s).ok_or_else(|| crate::i18n::message(
                             "{0} · проверьте строку {1}",
-                            &[format!("{}", captions()[i]), format!("{}", parts.len() + 1)]
+                            &[format!("{}", captions()[i]), format!("{}", line + 1)]
                         ))?
                     )
                 };
@@ -616,6 +615,18 @@ mod tests {
             .lines(&core)
             .unwrap()
             .ends_with("block ip:198.51.100.1/32\nblock domain:ads.example"));
+    }
+    #[test]
+    fn invalid_site_reports_the_physical_line_inside_its_group() {
+        let core = crate::types::CoreConfig::default();
+        let mut d = Draft::new(&core);
+        d.groups[0] = "one.example\ntwo.example".into();
+        d.groups[1] = "\ninvalid site".into();
+        assert!(d.lines(&core).unwrap_err().ends_with(" 2"));
+        assert_eq!(
+            traffic::normalize_site("ADS.EXAMPLE.ORG").unwrap(),
+            "ads.example.org"
+        );
     }
     #[test]
     fn best_skips_missing_and_expiry_rounds_up() {

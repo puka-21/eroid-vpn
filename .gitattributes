@@ -5,3 +5,6 @@
 
 # Keep cached local profiles out of source archives.
 /pc/settings.json export-ignore
+
+# Detached signatures cover the exact bytes, including newlines.
+/tests/fixtures/v1.8.1/* binary

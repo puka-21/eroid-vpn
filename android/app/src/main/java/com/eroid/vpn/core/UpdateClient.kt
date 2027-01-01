@@ -33,6 +33,16 @@ internal object ReleaseSignature {
         require(s.matches(Regex("""(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})""")))
         return s.split('.').fold(0L){n,v->n*100000L+v.toLong()}
     }
+    fun stableVersion(info: com.google.gson.JsonObject): String {
+        val v = info["version"].asString
+        val number = version(v)
+        require(if (info.has("channel")) info["channel"].asString == "stable"
+                else number <= version("1.8.1"))
+        require(info["tag"].asString == "v$v")
+        require(info["repository"].asString == "https://github.com/puka-21/eroid-vpn")
+        require(info["commit"].asString.matches(Regex("[a-fA-F0-9]{40}")))
+        return v
+    }
     fun sha(input:InputStream):String {
         val hash=MessageDigest.getInstance("SHA-256")
         val block=ByteArray(65536)
@@ -51,7 +61,8 @@ class UpdateClient(private val host:ComponentActivity){
     private val client=OkHttpClient.Builder().callTimeout(15,TimeUnit.MINUTES).followSslRedirects(false).build()
     private val folder=File(host.cacheDir,"updates")
     private val file=File(folder,"eroid.apk")
-    private var expected:String?=null
+    private data class Package(val digest: String, val version: String)
+    private var expected: Package? = null
     private fun read(path:String,limit:Long,output:java.io.OutputStream){
         val request=Request.Builder().url("$url/$path").header("Cache-Control","no-cache").build()
         client.newCall(request).execute().use { r ->
@@ -70,13 +81,16 @@ class UpdateClient(private val host:ComponentActivity){
     }
     private fun small(name:String)=ByteArrayOutputStream().apply{read("latest/download/$name",65536,this)}.toByteArray()
     @Suppress("DEPRECATION")
-    private fun validate(apk:File,expectedHash:String) {
-        require(apk.inputStream().use(ReleaseSignature::sha)==expectedHash)
+    private fun validate(apk:File,expected:Package) {
+        require(apk.inputStream().use(ReleaseSignature::sha)==expected.digest)
         val pm=host.packageManager
         val current=pm.getPackageInfo(host.packageName,0)
-        val info=requireNotNull(pm.getPackageArchiveInfo(apk.path,android.content.pm.PackageManager.GET_SIGNATURES))
-        require(info.packageName==host.packageName && info.versionCode>current.versionCode)
-        val certificate=requireNotNull(info.signatures?.singleOrNull()).toByteArray()
+        val flag = if (Build.VERSION.SDK_INT >= 28) android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+            else android.content.pm.PackageManager.GET_SIGNATURES
+        val info = requireNotNull(pm.getPackageArchiveInfo(apk.path, flag))
+        require(info.packageName==host.packageName && info.versionName==expected.version && info.versionCode>current.versionCode)
+        val signers = if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else info.signatures
+        val certificate=requireNotNull(signers?.singleOrNull()).toByteArray()
         require(ReleaseSignature.sha(certificate.inputStream())=="559e06588ad30b008453989076ae6fb2e2667f0890a71934c1b1f87d1915e8d0")
     }
     fun check(){
@@ -85,27 +99,27 @@ class UpdateClient(private val host:ComponentActivity){
         messageKey="Проверяем GitHub…"
         host.lifecycleScope.launch {
             try {
-                val hash=withContext(Dispatchers.IO){
+                val candidateInfo=withContext(Dispatchers.IO){
                     val body=small("BUILD-INFO.json")
+                    require(ReleaseSignature.verify(body,small("BUILD-INFO.sig")))
                     val info=JsonParser.parseString(String(body,Charsets.UTF_8)).asJsonObject
-                    val version=info.get("version").asString
+                    val version=ReleaseSignature.stableVersion(info)
                     val current=requireNotNull(host.packageManager.getPackageInfo(host.packageName,0).versionName)
                     if(ReleaseSignature.version(version)<=ReleaseSignature.version(current))return@withContext null
-                    require(ReleaseSignature.verify(body,small("BUILD-INFO.sig")))
                     val arm=Build.SUPPORTED_ABIS.firstOrNull()?.startsWith("arm")==true
                     val name="EROID-VPN-$version"+(if(arm)"-arm" else "")+".apk"
-                    val digest=info.getAsJsonObject("sha256").get(name).asString
+                    val candidate = Package(info.getAsJsonObject("sha256").get(name).asString, version)
                     folder.mkdirs()
                     val tmp=File.createTempFile("update-",".apk",folder)
                     try {
                         tmp.outputStream().use{read("download/v$version/$name",240L*1024*1024,it)}
-                        validate(tmp,digest)
+                        validate(tmp,candidate)
                         require(tmp.renameTo(file))
                     } finally {tmp.delete()}
-                    digest
+                    candidate
                 }
-                expected=hash
-                ready=hash!=null
+                expected=candidateInfo
+                ready=candidateInfo!=null
                 messageKey=if(ready)"Обновление проверено и готово к установке" else "Установлена актуальная версия"
             }catch(e:CancellationException){throw e}
             catch(_:Exception){messageKey="Не удалось загрузить или проверить обновление. Установка отменена."}

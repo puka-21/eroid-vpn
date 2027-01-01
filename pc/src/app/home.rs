@@ -342,7 +342,7 @@ impl VpnApp {
         } else if running {
             if self.session.mode != Some(self.settings.mode)
                 || self.traffic.active.as_ref() != Some(&self.settings.core_config.traffic)
-                || !selected.is_some_and(|n| display_name(&n.name) == self.session.name)
+                || !selected.is_some_and(|n| n.key() == self.session.key)
             {
                 tr("Для смены профиля переподключитесь")
             } else if self.session.mode == Some(RunMode::Proxy) {

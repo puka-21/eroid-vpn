@@ -68,7 +68,7 @@ pub fn restart_as_admin() {
 struct Engine {
     child: Child,
     _proxy: Option<ProxyGuard>,
-    _directory: tempfile::TempDir,
+    _directory: std::sync::Arc<tempfile::TempDir>,
 }
 
 impl Drop for Engine {
@@ -182,8 +182,8 @@ impl SingBoxRunner {
             }
         }
         let preferred = mixed_port;
+        let dir = std::sync::Arc::new(crate::embed::extract_core()?);
         for attempt in 0..3 {
-            let dir = crate::embed::extract_core()?;
             let mixed_port =
                 ports::available(if attempt == 0 { preferred } else { 0 }, probe_port)?;
             let mixed = config["inbounds"]
@@ -197,7 +197,7 @@ impl SingBoxRunner {
             let mut engine = Engine {
                 child,
                 _proxy: None,
-                _directory: dir,
+                _directory: dir.clone(),
             };
             // Do not switch the system proxy until the core is listening.
             let mut collision = false;
@@ -358,7 +358,7 @@ mod tests {
         *runner.engine.borrow_mut() = Some(Engine {
             child,
             _proxy: None,
-            _directory: dir,
+            _directory: dir.into(),
         });
         assert!(!runner.is_running());
         assert!(runner.take_failure());

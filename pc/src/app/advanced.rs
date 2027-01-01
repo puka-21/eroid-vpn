@@ -37,7 +37,10 @@ impl Pin {
         Some(pin)
     }
     fn check(&mut self, value: &str) -> bool {
-        if self.retry_after > timestamp() {
+        if value.len() != 6
+            || !value.bytes().all(|v| v.is_ascii_digit())
+            || self.retry_after > timestamp()
+        {
             return false;
         }
         let ok = pbkdf2::verify(
@@ -158,8 +161,14 @@ impl VpnApp {
                             "Повтор через {0} с",
                             &[format!("{}", wait)],
                         ));
-                    } else if ui.button(tr("Разблокировать")).clicked()
-                        || ui.input(|i| i.key_pressed(egui::Key::Enter))
+                    } else if ui
+                        .add_enabled(
+                            self.advanced.pin.len() == 6,
+                            egui::Button::new(tr("Разблокировать")),
+                        )
+                        .clicked()
+                        || (self.advanced.pin.len() == 6
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter)))
                     {
                         let ok = self
                             .settings
@@ -360,6 +369,10 @@ mod tests {
     fn pin_is_salted_and_verified() {
         assert!(Pin::new("42").is_none());
         let mut p = Pin::new("983471").unwrap();
+        for short in ["", "1", "12345", "abcdef"] {
+            assert!(!p.check(short));
+        }
+        assert_eq!(p.failures, 0);
         assert!(!p.check("123456"));
         assert!(p.check("983471"));
     }

@@ -310,7 +310,7 @@ class SubscriptionFetcher() {
         val queryParams = parseQuery(uri.rawQuery)
         val name = uriString.substringAfter('#',"").takeIf { it.isNotBlank() }?.let { URLDecoder.decode(it.replace("+","%2B"), StandardCharsets.UTF_8.name()) } ?: "WireGuard $host"
 
-        val peerPublicKey = queryParams["publickey"] ?: queryParams["peer_public_key"] ?: ""
+        val peerPublicKey = queryParams["publickey"] ?: queryParams["peer_public_key"] ?: queryParams["pubkey"] ?: ""
         val localAddress = queryParams["ip"]?.split(",") ?: listOf("10.0.0.2/32")
 
         val wg = WireguardConfig(
@@ -337,7 +337,7 @@ class SubscriptionFetcher() {
             val parts = param.split("=", limit = 2)
             if (parts.isNotEmpty()) {
                 val key = parts[0]
-                val value = if (parts.size > 1) URLDecoder.decode(parts[1], StandardCharsets.UTF_8.name()) else ""
+                val value = if (parts.size > 1) URLDecoder.decode(parts[1].replace("+","%2B"), StandardCharsets.UTF_8.name()) else ""
                 result[key] = value
             }
         }
