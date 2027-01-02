@@ -42,6 +42,8 @@ data class TrojanConfig(
     val alpn: List<String>? = null
 ) : Serializable
 
+data class TrojanTransport(val type: String, val path: String?, val host: String?) : Serializable
+
 data class Node(
     val name: String,
     val address: String,
@@ -52,7 +54,8 @@ data class Node(
     val vless: VlessConfig? = null,
     val wireguard: WireguardConfig? = null,
     val trojan: TrojanConfig? = null,
-    val extra: String? = null
+    val extra: String? = null,
+    val trojanTransport: TrojanTransport? = null
 ) : Serializable
 
 val Node.udpOnly: Boolean get() = when (type) {

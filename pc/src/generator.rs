@@ -330,6 +330,22 @@ pub fn routed(s: &crate::types::AppSettings, node: &Node) -> Result<Value, Strin
                 cfg[section] = json!([]);
             }
             cfg[section].as_array_mut().unwrap().push(item);
+            // Use the same encrypted/UDP resolver settings as the primary exit.
+            // Keep reject rules first and the generic apps matcher last.
+            let dns_tag = format!("dns-{tag}");
+            let mut resolver = cfg["dns"]["servers"][0].clone();
+            resolver["tag"] = json!(dns_tag);
+            resolver["detour"] = json!(tag);
+            cfg["dns"]["servers"].as_array_mut().unwrap().push(resolver);
+            let dns_rules = cfg["dns"]["rules"].as_array_mut().unwrap();
+            let before = dns_rules
+                .iter()
+                .position(|rule| rule["server"] == "dns-remote")
+                .unwrap_or(dns_rules.len());
+            dns_rules.insert(
+                before,
+                json!({"process_path_regex":process_patterns(&apps),"server":dns_tag}),
+            );
             let rules = cfg["route"]["rules"].as_array_mut().unwrap();
             let index = rules.len() - 1;
             rules.insert(

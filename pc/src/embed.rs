@@ -24,7 +24,7 @@ pub fn get_app_dir() -> PathBuf {
 // or its DLLs. Use a fresh directory under the protected system installation root.
 fn core_root() -> Result<PathBuf, String> {
     if !crate::runner::is_admin() {
-        return Ok(get_app_dir());
+        return Ok(get_app_dir()); // Already scoped to this app.
     }
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::System::Com::CoTaskMemFree;
@@ -47,7 +47,7 @@ fn core_root() -> Result<PathBuf, String> {
         if !path.is_absolute() {
             return Err(tr("Не удалось создать рабочий каталог ядра").into());
         }
-        Ok(path)
+        Ok(path.join("EROID VPN"))
     }
 }
 
@@ -100,8 +100,10 @@ fn reclaim(path: &Path) -> io::Result<()> {
 
 fn session(base: &Path) -> io::Result<CoreDir> {
     let mut root = base.to_owned();
-    for component in ["EROID VPN", "runtime-v1"] {
-        root.push(component);
+    for component in [None, Some("runtime-v1")] {
+        if let Some(name) = component {
+            root.push(name);
+        }
         match fs::create_dir(&root) {
             Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
             _ => {}
@@ -154,6 +156,7 @@ mod tests {
         let base = tempfile::tempdir().unwrap();
         let live = session(base.path()).unwrap();
         let root = live.path().parent().unwrap();
+        assert_eq!(root, base.path().join("runtime-v1"));
         let orphan = root.join("eroid-core-abandoned");
         let unknown = root.join("eroid-core-other");
         for path in [&orphan, &unknown, live.path()] {

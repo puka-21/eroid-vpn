@@ -125,7 +125,9 @@ class EroidVpnService : VpnService(), PlatformInterface {
     }
 
     @Volatile private var vpnInterface: ParcelFileDescriptor? = null
-    private var netCallback: ConnectivityManager.NetworkCallback? = null
+    private val interfaceUpdates = Dispatchers.IO.limitedParallelism(1)
+    @Volatile private var lastPhysical: Network? = null
+    @Volatile private var netCallback: ConnectivityManager.NetworkCallback? = null
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
     private val runner by lazy { BoxRunner(applicationContext) }
     private var startJob: Job? = null
@@ -603,15 +605,18 @@ class EroidVpnService : VpnService(), PlatformInterface {
             val caps = cm.getNetworkCapabilities(active)
             if (caps != null && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                lastPhysical = active
                 return active
             }
         }
         return try {
-            cm.allNetworks.firstOrNull { net ->
-                val caps = cm.getNetworkCapabilities(net) ?: return@firstOrNull false
-                !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            val candidates = cm.allNetworks.mapNotNull { net ->
+                val caps = cm.getNetworkCapabilities(net) ?: return@mapNotNull null
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+                    !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return@mapNotNull null
+                net to caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
             }
+            selectPhysical(lastPhysical, candidates).also { lastPhysical = it }
         } catch (_: Exception) { null }
     }
 
@@ -632,9 +637,9 @@ class EroidVpnService : VpnService(), PlatformInterface {
             return !name.startsWith("tun") && !name.startsWith("vpn") && !name.startsWith("ppp")
         }
 
-        fun sendUpdate(network: Network?) {
+        fun sendUpdate(owner: ConnectivityManager.NetworkCallback? = null) {
             if (stopping) return
-            val net = network ?: findPhysicalNetwork() ?: return
+            val net = findPhysicalNetwork() ?: return
             val caps = cm.getNetworkCapabilities(net) ?: return
             // Skip VPN networks — Sing-Box must route outbound through the physical NIC
             if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
@@ -649,6 +654,7 @@ class EroidVpnService : VpnService(), PlatformInterface {
                 NetworkInterface.getByName(ifaceName)?.index ?: 0
             } catch (_: Exception) { 0 }
             try {
+                if (stopping || (owner != null && netCallback !== owner)) return
                 listener.updateDefaultInterface(ifaceName, ifaceIndex, isIPv4, isIPv6)
             } catch (e: Exception) {
                 Log.w("EroidVPN", "updateDefaultInterface failed", e)
@@ -657,13 +663,22 @@ class EroidVpnService : VpnService(), PlatformInterface {
 
         // Send initial state immediately using the physical underlying network
         try {
-            sendUpdate(findPhysicalNetwork())
+            sendUpdate()
         } catch (_: Exception) {}
 
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) { sendUpdate(network) }
-            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) { sendUpdate(network) }
-            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) { sendUpdate(network) }
+            // A callback reports changes on any physical network. Re-evaluate the
+            // selected network outside the callback, including on loss.
+            private fun refresh() {
+                val owner = this
+                scope.launch(interfaceUpdates) {
+                    if (netCallback === owner && !stopping) sendUpdate(owner)
+                }
+            }
+            override fun onAvailable(network: Network) = refresh()
+            override fun onLost(network: Network) = refresh()
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) = refresh()
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = refresh()
         }
         closeDefaultInterfaceMonitor(null)
         netCallback = callback
@@ -850,4 +865,11 @@ class EroidVpnService : VpnService(), PlatformInterface {
             .build()
     }
 
+}
+
+// With a VPN as the active network, retain the previous physical link while
+// it is valid. An availability event on a secondary link is not a handover.
+internal fun <T> selectPhysical(previous: T?, candidates: List<Pair<T, Boolean>>): T? {
+    val eligible = candidates.filter { it.second }.ifEmpty { candidates }
+    return eligible.firstOrNull { it.first == previous }?.first ?: eligible.firstOrNull()?.first
 }

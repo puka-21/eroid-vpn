@@ -221,10 +221,15 @@ class SubscriptionFetcher() {
                                     vless=VlessConfig(uuid=id,flow=user.str("flow"),security=sec,sni=sni ?: address,fp=fp,
                                         pbk=pbk,sid=reality.str("shortId","short_id"),type=net,path=path,host=host))
                             } else {
-                                if (sec!="tls" || net !in listOf("tcp","raw")) continue
+                                if (sec!="tls") continue
                                 val password = user.str("password") ?: continue
                                 Node(name=name ?: address,address=address,port=port,type=NodeType.TROJAN,
-                                    rawUri="trojan://$password@$address:$port",trojan=TrojanConfig(password=password,sni=sni ?: address))
+                                    rawUri="trojan://$password@$address:$port",trojan=TrojanConfig(password=password,sni=sni ?: address),
+                                    trojanTransport=when(net) {
+                                        "ws" -> TrojanTransport(net,path,host)
+                                        "grpc" -> TrojanTransport(net,path,null)
+                                        else -> null
+                                    })
                             }
                             if (supportedNode(node)) list.add(node)
                             if (list.size >= 512) return list
@@ -240,12 +245,11 @@ class SubscriptionFetcher() {
 
     private fun parseVless(uriString: String): Node? {
         val uri = URI(uriString.substringBefore('#').replace(" ","%20"))
-        val userInfo = uri.userInfo ?: return null
-        val host = uri.host ?: return null
+        val (userInfo, host, explicitPort) = linkEndpoint(uri) ?: return null
         if (host == "0.0.0.0" || userInfo == "00000000-0000-0000-0000-000000000000") {
             return null
         }
-        val port = if (uri.port != -1) uri.port else 443
+        val port = if (explicitPort != -1) explicitPort else 443
 
         val queryParams = parseQuery(uri.rawQuery)
         val name = uriString.substringAfter('#',"").takeIf { it.isNotBlank() }?.let { URLDecoder.decode(it.replace("+","%2B"), StandardCharsets.UTF_8.name()) } ?: "$host:$port"
@@ -276,16 +280,21 @@ class SubscriptionFetcher() {
 
     private fun parseTrojan(uriString: String): Node? {
         val uri = URI(uriString.substringBefore('#').replace(" ","%20"))
-        val password = uri.userInfo ?: return null
-        val host = uri.host ?: return null
+        val (password, host, explicitPort) = linkEndpoint(uri) ?: return null
         if (host == "0.0.0.0") {
             return null
         }
-        val port = if (uri.port != -1) uri.port else 443
+        val port = if (explicitPort != -1) explicitPort else 443
 
         val queryParams = parseQuery(uri.rawQuery)
         val name = uriString.substringAfter('#',"").takeIf { it.isNotBlank() }?.let { URLDecoder.decode(it.replace("+","%2B"), StandardCharsets.UTF_8.name()) } ?: "$host:$port"
 
+        val transport = when (queryParams["type"] ?: "tcp") {
+            "tcp", "raw" -> null
+            "ws" -> TrojanTransport("ws",queryParams["path"],queryParams["host"])
+            "grpc" -> TrojanTransport("grpc",queryParams["serviceName"] ?: queryParams["path"],null)
+            else -> return null
+        }
         val trojan = TrojanConfig(
             password = password,
             sni = queryParams["sni"],
@@ -298,15 +307,14 @@ class SubscriptionFetcher() {
             port = port,
             type = NodeType.TROJAN,
             rawUri = uriString,
-            trojan = trojan
+            trojan = trojan, trojanTransport = transport
         )
     }
 
     private fun parseWireguard(uriString: String): Node? {
         val uri = URI(uriString.substringBefore('#').replace(" ","%20"))
-        val privateKey = uri.userInfo ?: return null
-        val host = uri.host ?: return null
-        val port = if (uri.port != -1) uri.port else 51820
+        val (privateKey, host, explicitPort) = linkEndpoint(uri) ?: return null
+        val port = if (explicitPort != -1) explicitPort else 51820
         val queryParams = parseQuery(uri.rawQuery)
         val name = uriString.substringAfter('#',"").takeIf { it.isNotBlank() }?.let { URLDecoder.decode(it.replace("+","%2B"), StandardCharsets.UTF_8.name()) } ?: "WireGuard $host"
 

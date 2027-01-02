@@ -272,6 +272,16 @@ mod tests {
         let routes = cfg["route"]["rules"].as_array().unwrap();
         assert_eq!(routes[routes.len() - 2]["outbound"], "app-0");
         assert_eq!(cfg["outbounds"][2]["server_port"], 10);
+        let dns = &cfg["dns"];
+        assert_eq!(
+            dns["rules"][1]["process_path_regex"],
+            routes[routes.len() - 2]["process_path_regex"]
+        );
+        assert_eq!(dns["rules"][1]["server"], "dns-app-0");
+        assert_eq!(dns["servers"][2]["tag"], "dns-app-0");
+        assert_eq!(dns["servers"][2]["detour"], "app-0");
+        assert_eq!(dns["rules"][2]["server"], "dns-remote");
+        assert_eq!(dns["final"], "dns-remote");
         let probe = probe::Probe::new().unwrap();
         probe.attach(&mut cfg, false);
         assert_eq!(cfg["route"]["rules"][0]["outbound"], "proxy-out");
@@ -282,6 +292,7 @@ mod tests {
         let mut cfg = crate::generator::routed(&settings, &one).unwrap();
         assert_eq!(cfg["route"]["final"], "proxy-out");
         assert_eq!(cfg["route"]["rules"][2]["outbound"], "direct");
+        assert_eq!(cfg["dns"]["servers"].as_array().unwrap().len(), 2);
         check(&cfg).unwrap();
         cfg = generate_singbox_config(
             &one,

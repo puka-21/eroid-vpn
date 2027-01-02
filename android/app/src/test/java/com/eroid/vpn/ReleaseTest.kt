@@ -28,6 +28,14 @@ class ReleaseTest {
         val route=root["route"].asJsonObject
         val rule=route["rules"].asJsonArray.last().asJsonObject
         assertEquals("app-0",rule["outbound"].asString)
+        val dns = root["dns"].asJsonObject
+        val resolver = dns["servers"].asJsonArray[2].asJsonObject
+        val match = dns["rules"].asJsonArray[1].asJsonObject
+        assertEquals("app-0", resolver["detour"].asString)
+        assertEquals("dns-app-0", resolver["tag"].asString)
+        assertEquals(resolver["tag"], match["server"])
+        assertEquals(rule["package_name"], match["package_name"])
+        assertEquals("dns-remote", dns["final"].asString)
         assertEquals("sample.one",rule["package_name"].asJsonArray[0].asString)
         assertEquals("proxy",route["final"].asString)
         assertTrue(runCatching{ConfigGenerator().generateJson(sample,core)}.isFailure)

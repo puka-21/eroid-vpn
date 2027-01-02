@@ -11,6 +11,25 @@ fun validHwid(value: String): Boolean = value.length <= 128 && value.all {
     it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "-_.:"
 }
 
+// URI treats underscores as a registry authority and loses host, port and userInfo.
+// Only local protocol links may use this narrow fallback. HTTPS stays strict.
+internal data class LinkEndpoint(val user: String, val host: String, val port: Int)
+internal fun linkEndpoint(uri: URI): LinkEndpoint? {
+    if (uri.host != null) return LinkEndpoint(uri.userInfo ?: return null, uri.host, uri.port)
+    val raw = uri.rawAuthority ?: return null
+    if (raw.count { it == '@' } != 1) return null
+    val endpoint = raw.substringAfter('@')
+    val host = endpoint.substringBefore(':')
+    if ('_' !in host || host.length > 253 || host.split('.').any {
+        it.length !in 1..63 || it.startsWith('-') || it.endsWith('-') || !it.matches(Regex("[a-zA-Z0-9_-]+"))
+    }) return null
+    val port = if (':' in endpoint) endpoint.substringAfter(':').takeIf { it.matches(Regex("[0-9]{1,5}")) }
+        ?.toInt()?.takeIf { it in 1..65535 } ?: return null else -1
+    val user = java.net.URLDecoder.decode(raw.substringBefore('@').replace("+","%2B"), "UTF-8")
+    if (user.isBlank() || user.any(Char::isISOControl)) return null
+    return LinkEndpoint(user, host, port)
+}
+
 fun subscriptionLink(value: String): Boolean = runCatching {
     val target = if (value.startsWith("https:")) value else value.substringBefore('#')
     if(value.length>16384 || value.any(Char::isISOControl) || target.any(Char::isWhitespace))return false
@@ -18,9 +37,8 @@ fun subscriptionLink(value: String): Boolean = runCatching {
         return "://" in target && Protocols.link(value)?.let(::supportedNode) == true
     }
     val uri = URI(target)
-    value.length <= 16384 && !value.any(Char::isISOControl) && !target.any(Char::isWhitespace) &&
-        uri.scheme in listOf("https", "vless", "trojan", "wireguard","wg","awg") && !uri.host.isNullOrBlank() &&
-        (uri.scheme != "https" || uri.rawUserInfo == null)
+    if (uri.scheme == "https") !uri.host.isNullOrBlank() && uri.rawUserInfo == null
+    else uri.scheme in listOf("vless", "trojan", "wireguard","wg","awg") && linkEndpoint(uri) != null
 }.getOrDefault(false)
 
 // This allowlist is shared with the Windows client. Never export cached nodes,

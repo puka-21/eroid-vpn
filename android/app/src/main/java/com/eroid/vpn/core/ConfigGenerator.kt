@@ -204,6 +204,17 @@ class ConfigGenerator {
                         val assigned = requireNotNull(byKey[id]) { tr("Назначенный сервер исчез") }
                         require(supportedNode(assigned))
                         val tag = "app-$index"
+                        val dnsTag = "dns-$tag"
+                        val resolvers = dns.getAsJsonArray("servers")
+                        resolvers.add(resolvers[0].asJsonObject.deepCopy().apply {
+                            addProperty("tag", dnsTag)
+                            addProperty("detour", tag)
+                        })
+                        if (!dns.has("rules")) dns.add("rules", JsonArray())
+                        dns.getAsJsonArray("rules").add(JsonObject().apply {
+                            add("package_name", gson.toJsonTree(apps))
+                            addProperty("server", dnsTag)
+                        })
                         if (assigned.type in setOf(NodeType.WIREGUARD,NodeType.OPENCONNECT,NodeType.OPENVPN)) {
                             val item = com.google.gson.JsonParser.parseString(generateJson(assigned, core.copy(traffic = Traffic(),rules=emptyList(),localProxy=false))).asJsonObject
                                 .getAsJsonArray("endpoints")[0].asJsonObject
@@ -332,6 +343,18 @@ class ConfigGenerator {
                 obj.addProperty("server", node.address)
                 obj.addProperty("server_port", node.port)
                 obj.addProperty("password", t.password)
+                node.trojanTransport?.let { transport ->
+                    require(transport.type in setOf("ws", "grpc"))
+                    obj.add("transport", JsonObject().apply {
+                        addProperty("type", transport.type)
+                        if (transport.type == "grpc") {
+                            addProperty("service_name", transport.path.orEmpty())
+                        } else {
+                            addProperty("path", transport.path ?: "/")
+                            transport.host?.let { add("headers", JsonObject().apply { addProperty("Host", it) }) }
+                        }
+                    })
+                }
                 val tls = JsonObject().apply {
                     addProperty("enabled", true)
                     addProperty("server_name", t.sni ?: node.address)

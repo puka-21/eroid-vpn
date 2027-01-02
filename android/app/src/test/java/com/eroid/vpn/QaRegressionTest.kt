@@ -5,6 +5,43 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class QaRegressionTest {
+    @Test fun physicalNetworkRetainsDefaultUntilLoss() {
+        val both = listOf("cell" to true, "wifi" to true)
+        assertEquals("wifi",com.eroid.vpn.service.selectPhysical("wifi",both))
+        assertEquals("cell",com.eroid.vpn.service.selectPhysical("wifi",both.take(1)))
+        assertEquals("wifi",com.eroid.vpn.service.selectPhysical("cell",listOf("cell" to false,"wifi" to true)))
+        assertNull(com.eroid.vpn.service.selectPhysical("wifi", emptyList()))
+    }
+
+    @Test fun localAuthorityFallbackIsRestricted() {
+        val link = "vless://test@sub_1.example.org:8443?security=tls"
+        assertTrue(subscriptionLink(link))
+        val node = SubscriptionFetcher().parseNodes(link).single()
+        assertEquals("sub_1.example.org",node.address)
+        assertEquals(8443,node.port)
+        assertFalse(subscriptionLink("https://sub_1.example.org/path"))
+        for (bad in listOf("a@b_c.example.org","x_y..example","x_y.example:65536","x_y.example:abc"))
+            assertFalse(subscriptionLink("trojan://test@$bad"))
+    }
+
+    @Test fun trojanJsonPreservesTransportAndRequiresTls() {
+        val fetch = SubscriptionFetcher()
+        for (net in listOf("grpc","ws")) {
+            val text = """{"type":"trojan","server":"demo.example","server_port":443,"password":"demo",
+                "tls":{"enabled":true},"transport":{"type":"$net","service_name":"service","path":"/ws","headers":{"Host":"ws.example"}}}"""
+            val node = fetch.parseNodes(text).single()
+            val json = ConfigGenerator().generateJson(node,com.eroid.vpn.model.CoreConfig())
+            val transport = com.google.gson.JsonParser.parseString(json).asJsonObject["outbounds"].asJsonArray[0].asJsonObject["transport"].asJsonObject
+            assertEquals(net,transport["type"].asString)
+            if (net == "grpc") assertEquals("service",transport["service_name"].asString)
+            else {
+                assertEquals("/ws",transport["path"].asString)
+                assertEquals("ws.example",transport["headers"].asJsonObject["Host"].asString)
+            }
+            assertTrue(fetch.parseNodes(text.replace("true","false")).isEmpty())
+        }
+    }
+
     @Test fun subscriptionValidationAndIdentity() {
         assertFalse(subscriptionLink("hy2://pass@[a:b]:443"))
         assertTrue(subscriptionLink("hy2://pass@[2001:db8::1]:443"))
