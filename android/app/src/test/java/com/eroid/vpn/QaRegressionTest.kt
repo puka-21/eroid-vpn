@@ -5,6 +5,32 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class QaRegressionTest {
+    @Test fun trojanUriPreservesTransportAndTls() {
+        val fetch = SubscriptionFetcher()
+        val base = "trojan://demo@demo.example"
+        for (kind in listOf("WS","ws","GRPC","gRpC","TCP","raw")) {
+            val node = fetch.parseNodes("$base?type=$kind&path=%2Fa+b&serviceName=Echo%2B1&host=CDN.example&sni=demo.example").single()
+            val json = ConfigGenerator().generateJson(node,com.eroid.vpn.model.CoreConfig())
+            val cfg = com.google.gson.JsonParser.parseString(json).asJsonObject["outbounds"].asJsonArray[0].asJsonObject
+            assertTrue(cfg["tls"].asJsonObject["enabled"].asBoolean)
+            when (kind.lowercase()) {
+                "ws" -> {
+                    val ws = cfg["transport"].asJsonObject
+                    assertEquals("ws",ws["type"].asString)
+                    assertEquals("/a+b",ws["path"].asString)
+                    assertEquals("CDN.example",ws["headers"].asJsonObject["Host"].asString)
+                }
+                "grpc" -> assertEquals("Echo+1",cfg["transport"].asJsonObject["service_name"].asString)
+                else -> assertFalse(cfg.has("transport"))
+            }
+        }
+        assertTrue(fetch.parseNodes("$base?type=unknown").isEmpty())
+        assertTrue(fetch.parseNodes("$base?type=WS&host=a%0Ab").isEmpty())
+        assertEquals("a+b@c",fetch.parseNodes("trojan://a%2Bb%40c@demo.example").single().trojan?.password)
+        assertNull(fetch.parseNodes(base).single().trojanTransport)
+        assertEquals("Fallback",fetch.parseNodes("$base?type=grpc&path=Fallback").single().trojanTransport?.path)
+    }
+
     @Test fun physicalNetworkRetainsDefaultUntilLoss() {
         val both = listOf("cell" to true, "wifi" to true)
         assertEquals("wifi",com.eroid.vpn.service.selectPhysical("wifi",both))

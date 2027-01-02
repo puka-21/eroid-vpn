@@ -205,6 +205,8 @@ pub struct Pin {
     pub hash: [u8; 32],
     pub failures: u32,
     pub retry_after: u64,
+    #[serde(skip)]
+    pub retry_deadline: Option<std::time::Instant>,
 }
 impl Node {
     pub fn key(&self) -> String {

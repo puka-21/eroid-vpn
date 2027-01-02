@@ -86,6 +86,9 @@ impl VpnApp {
             AppSettings::default()
         });
         crate::i18n::select(&settings.options.language);
+        if let Some(lock) = settings.options.lock.as_mut() {
+            lock.restore_delay();
+        }
         let storage_locked = notice.is_some();
         if !settings_path.exists() && app_dir.join("settings.json").is_file() {
             // Carry forward user subscription URLs only, never legacy nodes or machine identifiers.

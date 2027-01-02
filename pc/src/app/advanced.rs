@@ -25,6 +25,7 @@ impl Pin {
             hash: [0; 32],
             failures: 0,
             retry_after: 0,
+            retry_deadline: None,
         };
         SystemRandom::new().fill(&mut pin.salt).ok()?;
         pbkdf2::derive(
@@ -36,11 +37,23 @@ impl Pin {
         );
         Some(pin)
     }
+    // Only consult the persisted wall clock when restoring a profile.
+    pub(super) fn restore_delay(&mut self) {
+        let seconds = self.retry_after.saturating_sub(timestamp()).min(30);
+        self.retry_deadline =
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(seconds));
+    }
+    fn remaining(&self) -> u64 {
+        match self.retry_deadline {
+            Some(end) => end
+                .saturating_duration_since(std::time::Instant::now())
+                .as_millis()
+                .div_ceil(1000) as u64,
+            None => self.retry_after.saturating_sub(timestamp()).min(30),
+        }
+    }
     fn check(&mut self, value: &str) -> bool {
-        if value.len() != 6
-            || !value.bytes().all(|v| v.is_ascii_digit())
-            || self.retry_after > timestamp()
-        {
+        if value.len() != 6 || !value.bytes().all(|v| v.is_ascii_digit()) || self.remaining() > 0 {
             return false;
         }
         let ok = pbkdf2::verify(
@@ -53,11 +66,14 @@ impl Pin {
         .is_ok();
         if ok {
             self.failures = 0;
+            self.retry_deadline = None;
             self.retry_after = 0
         } else {
             self.failures = self.failures.saturating_add(1);
             if self.failures >= 5 {
                 self.retry_after = timestamp() + 30;
+                self.retry_deadline =
+                    Some(std::time::Instant::now() + std::time::Duration::from_secs(30));
             }
         }
         ok
@@ -155,7 +171,7 @@ impl VpnApp {
                         .options
                         .lock
                         .as_ref()
-                        .map_or(0, |p| p.retry_after.saturating_sub(timestamp()));
+                        .map_or(0, Pin::remaining);
                     if wait > 0 {
                         ui.label(crate::i18n::message(
                             "Повтор через {0} с",
@@ -365,6 +381,21 @@ impl VpnApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cooldown_survives_clock_changes_and_restores_old_profiles() {
+        let mut p = Pin::new("123456").unwrap();
+        p.failures = 4;
+        assert!(!p.check("999999"));
+        let saved = serde_json::to_string(&p).unwrap();
+        assert!(!saved.contains("retry_deadline"));
+        p.retry_after = 0;
+        assert!(!p.check("123456"));
+        let mut restored: Pin = serde_json::from_str(&saved).unwrap();
+        restored.restore_delay();
+        assert!(restored.remaining() > 0);
+        restored.retry_deadline = Some(std::time::Instant::now());
+        assert!(restored.check("123456"));
+    }
     #[test]
     fn pin_is_salted_and_verified() {
         assert!(Pin::new("42").is_none());

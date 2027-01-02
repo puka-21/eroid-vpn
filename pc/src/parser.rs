@@ -155,7 +155,14 @@ pub fn parse_trojan(raw: &str) -> Option<Node> {
         return None;
     }
 
-    let password = parsed.username().to_string();
+    let mut password = urlencoding_decode(parsed.username());
+    if let Some(tail) = parsed.password() {
+        password.push(':');
+        password.push_str(&urlencoding_decode(tail));
+    }
+    if password.is_empty() {
+        return None;
+    }
     let host = parsed.host_str()?.to_string();
     let port = parsed.port().unwrap_or(443);
     let tag = parsed
@@ -174,7 +181,7 @@ pub fn parse_trojan(raw: &str) -> Option<Node> {
         .cloned()
         .unwrap_or_else(|| host.clone());
 
-    let outbound = serde_json::json!({
+    let mut outbound = serde_json::json!({
         "type": "trojan",
         "tag": tag,
         "server": host,
@@ -186,6 +193,34 @@ pub fn parse_trojan(raw: &str) -> Option<Node> {
         }
     });
 
+    match params
+        .get("type")
+        .map(String::as_str)
+        .unwrap_or("tcp")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "tcp" | "raw" => {}
+        "ws" => {
+            let path = params.get("path").map(String::as_str).unwrap_or("/");
+            outbound["transport"] = serde_json::json!({"type":"ws","path":path});
+            if let Some(host) = params.get("host") {
+                if host.chars().any(char::is_control) {
+                    return None;
+                }
+                outbound["transport"]["headers"] = serde_json::json!({"Host":host});
+            }
+        }
+        "grpc" => {
+            let service = params
+                .get("serviceName")
+                .or_else(|| params.get("path"))
+                .map(String::as_str)
+                .unwrap_or("");
+            outbound["transport"] = serde_json::json!({"type":"grpc","service_name":service});
+        }
+        _ => return None,
+    }
     Some(Node {
         name: tag,
         node_type: NodeType::Outbound,
@@ -744,7 +779,7 @@ pub fn parse_remnawave_json(content: &str) -> Vec<Node> {
                             cfg["tls"]["reality"] = json!({"enabled":true,"public_key":field(reality,&["publicKey","public_key","password"]),"short_id":field(reality,&["shortId","short_id"]).unwrap_or("")});
                         }
                     }
-                    match net {
+                    match net.to_ascii_lowercase().as_str() {
                         "ws" => {
                             let ws = stream.get("wsSettings").unwrap_or(transport);
                             cfg["transport"] =
@@ -791,6 +826,57 @@ pub fn parse_remnawave_json(content: &str) -> Vec<Node> {
 #[cfg(test)]
 mod privacy_tests {
     use super::*;
+    #[test]
+    fn trojan_uri_preserves_transport_and_tls() {
+        for kind in ["WS", "ws", "gRpC", "GRPC", "tcp", "RAW"] {
+            let uri = format!("trojan://demo@127.0.0.1:443?type={kind}&path=%2Fa+b&host=CDN.example&serviceName=Echo%2B1&sni=demo.example");
+            let n = parse_trojan(&uri).unwrap();
+            let tr = &n.config["transport"];
+            assert_eq!(n.config["tls"]["enabled"], true);
+            assert_eq!(n.config["tls"]["server_name"], "demo.example");
+            match kind.to_ascii_lowercase().as_str() {
+                "ws" => {
+                    assert_eq!(tr["type"], "ws");
+                    assert_eq!(tr["path"], "/a+b");
+                    assert_eq!(tr["headers"]["Host"], "CDN.example");
+                }
+                "grpc" => {
+                    assert_eq!(tr["type"], "grpc");
+                    assert_eq!(tr["service_name"], "Echo+1");
+                }
+                _ => assert!(tr.is_null()),
+            }
+            if matches!(kind, "WS" | "GRPC") {
+                let cfg = crate::generator::generate_singbox_config(
+                    &n,
+                    crate::types::RunMode::Proxy,
+                    2080,
+                    "8.8.8.8",
+                    &Default::default(),
+                );
+                crate::runner::check(&cfg).unwrap();
+            }
+        }
+        assert!(parse_trojan("trojan://demo@demo.example?type=unknown").is_none());
+        assert_eq!(
+            parse_trojan("trojan://a%2Bb%40c@demo.example")
+                .unwrap()
+                .config["password"],
+            "a+b@c"
+        );
+        assert!(parse_trojan("trojan://demo@demo.example?type=ws&host=a%0Ab").is_none());
+        assert_eq!(
+            parse_trojan("trojan://demo@demo.example?type=grpc&path=Fallback")
+                .unwrap()
+                .config["transport"]["service_name"],
+            "Fallback"
+        );
+        assert!(parse_trojan("trojan://demo@demo.example")
+            .unwrap()
+            .config
+            .get("transport")
+            .is_none());
+    }
     #[test]
     fn uri_query_values_are_not_form_fields() {
         let n = parse_wireguard_or_awg("wg://key@example.org?publickey=a+b%2Bc%20d%252B=&psk=+")

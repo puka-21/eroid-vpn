@@ -199,7 +199,7 @@ class SubscriptionFetcher() {
                     val sni = reality.str("serverName") ?: tls.str("serverName","server_name")
                     val fp = reality.str("fingerprint") ?: tls.str("fingerprint") ?: tls?.getAsJsonObject("utls").str("fingerprint") ?: "chrome"
                     val tr = ob.getAsJsonObject("transport")
-                    val net = stream.str("network") ?: tr.str("type") ?: "tcp"
+                    val net = (stream.str("network") ?: tr.str("type") ?: "tcp").lowercase()
                     if (net !in listOf("ws","grpc","tcp","raw")) continue
                     val ws = stream?.getAsJsonObject("wsSettings") ?: tr
                     val grpc = stream?.getAsJsonObject("grpcSettings") ?: tr
@@ -289,15 +289,18 @@ class SubscriptionFetcher() {
         val queryParams = parseQuery(uri.rawQuery)
         val name = uriString.substringAfter('#',"").takeIf { it.isNotBlank() }?.let { URLDecoder.decode(it.replace("+","%2B"), StandardCharsets.UTF_8.name()) } ?: "$host:$port"
 
-        val transport = when (queryParams["type"] ?: "tcp") {
+        val transport = when (queryParams["type"]?.lowercase() ?: "tcp") {
             "tcp", "raw" -> null
-            "ws" -> TrojanTransport("ws",queryParams["path"],queryParams["host"])
+            "ws" -> {
+                if (queryParams["host"]?.any(Char::isISOControl) == true) return null
+                TrojanTransport("ws",queryParams["path"],queryParams["host"])
+            }
             "grpc" -> TrojanTransport("grpc",queryParams["serviceName"] ?: queryParams["path"],null)
             else -> return null
         }
         val trojan = TrojanConfig(
             password = password,
-            sni = queryParams["sni"],
+            sni = queryParams["sni"] ?: queryParams["peer"],
             fp = queryParams["fp"] ?: "chrome"
         )
 
